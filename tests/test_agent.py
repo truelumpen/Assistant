@@ -1,0 +1,168 @@
+import asyncio
+import json
+
+import httpx
+import pytest
+
+from app import agent, approvals
+from app.tools import TOOLS
+from app.tools.base import Tool
+from app.tools.web import is_public, open_page
+
+
+def read_events(resp) -> list[dict]:
+    return [json.loads(line[6:]) for line in resp.text.split("\n\n") if line.startswith("data: ")]
+
+
+@pytest.fixture
+def risky_tool(monkeypatch):
+    """A risky tool that records each time it actually runs."""
+    ran = []
+
+    async def run(user, target):
+        ran.append(target)
+        return f"deleted {target}"
+
+    tool = Tool(
+        name="delete_file",
+        description="Delete a file",
+        parameters={"type": "object", "properties": {"target": {"type": "string"}}},
+        run=run,
+        label=lambda args: f"Deleting {args['target']}",
+        risky=True,
+    )
+    monkeypatch.setitem(TOOLS, tool.name, tool)
+    return ran
+
+
+def test_tool_result_goes_back_to_the_model(client, alice, fake_model):
+    fake_model.rounds = [
+        [{"name": "remember", "arguments": {"fact": "Likes green tea"}}],
+        ["Noted!"],
+    ]
+    chat = client.post("/api/chats").json()
+
+    events = read_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "I like green tea"}))
+
+    assert {"type": "tool_start", "label": "Saving to memory"} in events
+    assert {"type": "tool_end", "status": "done"} in events
+    second_call = fake_model.seen[1]
+    assert second_call[-1] == {"role": "tool", "tool_name": "remember", "content": "Saved."}
+    # The step is saved with the reply, so it still shows after a reload.
+    saved = client.get(f"/api/chats/{chat['id']}/messages").json()[-1]
+    assert saved == {
+        "role": "assistant",
+        "content": "Noted!",
+        "steps": [{"label": "Saving to memory", "status": "done"}],
+    }
+
+
+def test_memories_reach_the_system_prompt_and_can_be_deleted(client, alice, fake_model):
+    fake_model.rounds = [[{"name": "remember", "arguments": {"fact": "Lives in Berlin"}}], ["Ok"]]
+    chat = client.post("/api/chats").json()
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "I live in Berlin"})
+
+    memories = client.get("/api/memories").json()
+    assert [m["fact"] for m in memories] == ["Lives in Berlin"]
+
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Weather?"})
+    assert "Lives in Berlin" in fake_model.seen[-1][0]["content"]
+
+    client.delete(f"/api/memories/{memories[0]['id']}")
+    assert client.get("/api/memories").json() == []
+
+
+def test_unknown_tool_is_reported_to_the_model(client, alice, fake_model):
+    fake_model.rounds = [[{"name": "launch_rocket", "arguments": {}}], ["Sorry"]]
+    chat = client.post("/api/chats").json()
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Go"})
+
+    assert "no tool called launch_rocket" in fake_model.seen[1][-1]["content"]
+
+
+def test_endless_tool_loop_is_cut_off(client, alice, fake_model):
+    fake_model.rounds = [[{"name": "web_search_missing", "arguments": {}}]] * agent.MAX_ROUNDS
+    chat = client.post("/api/chats").json()
+
+    events = read_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Loop"}))
+
+    assert len(fake_model.seen) == agent.MAX_ROUNDS
+    assert "too many steps" in events[-2]["text"]
+
+
+async def collect_with_answer(user, approve: bool) -> list[dict]:
+    """Runs a turn and answers the approval request the moment it appears."""
+    events = []
+    async for event in agent.run_turn(user, [{"role": "user", "content": "delete it"}]):
+        events.append(event)
+        if event["type"] == "approval":
+            # Answer from a separate task, as a click from the browser would.
+            asyncio.get_running_loop().call_soon(approvals.answer, user["id"], event["id"], approve)
+    return events
+
+
+@pytest.mark.parametrize("approve", [True, False])
+def test_risky_tool_waits_for_approval(fake_model, risky_tool, approve):
+    fake_model.rounds = [[{"name": "delete_file", "arguments": {"target": "notes.txt"}}], ["Done"]]
+    user = {"id": 1, "name": "Alice", "full_access": 0}
+
+    events = asyncio.run(collect_with_answer(user, approve))
+
+    assert any(e["type"] == "approval" and e["label"] == "Deleting notes.txt" for e in events)
+    if approve:
+        assert risky_tool == ["notes.txt"]
+        assert {"type": "tool_end", "status": "done"} in events
+    else:
+        assert risky_tool == []
+        assert {"type": "tool_end", "status": "declined"} in events
+        assert "declined" in fake_model.seen[1][-1]["content"]
+
+
+def test_full_access_skips_approval(fake_model, risky_tool):
+    fake_model.rounds = [[{"name": "delete_file", "arguments": {"target": "a.txt"}}], ["Done"]]
+    user = {"id": 1, "name": "Alice", "full_access": 1}
+
+    events = asyncio.run(collect_with_answer(user, approve=False))
+
+    assert not any(e["type"] == "approval" for e in events)
+    assert risky_tool == ["a.txt"]
+
+
+def test_settings_toggle_full_access(client, alice):
+    assert client.put("/api/settings", json={"full_access": True}).json() == {"full_access": True}
+
+
+def test_approvals_belong_to_their_user():
+    async def scenario():
+        approval_id = approvals.open_request(user_id=1)
+        assert not approvals.answer(2, approval_id, True)  # someone else can't approve it
+        assert approvals.answer(1, approval_id, True)
+        assert await approvals.wait(approval_id) is True
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("host", ["localhost", "127.0.0.1", "10.0.0.5", "192.168.1.1", "169.254.169.254", "100.100.1.1"])
+def test_private_addresses_are_blocked(host):
+    assert asyncio.run(is_public(host)) is False
+
+
+def test_open_page_refuses_local_addresses():
+    result = asyncio.run(open_page({}, "http://127.0.0.1:11434/api/tags"))
+    assert result == "Error: that address is not on the public internet."
+
+
+def test_redirect_to_a_local_address_is_blocked(monkeypatch):
+    """A public page that redirects to localhost must not be followed."""
+    from app.tools import web
+
+    def server(request):
+        return httpx.Response(302, headers={"location": "http://127.0.0.1:11434/api/tags"})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        web.httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(server), **kw)
+    )
+    # A literal public IP: no DNS lookup needed.
+    result = asyncio.run(open_page({}, "http://1.1.1.1/"))
+    assert result == "Error: that address is not on the public internet."

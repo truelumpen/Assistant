@@ -1,0 +1,81 @@
+"""The agent loop: let the model answer, run the tools it asks for, repeat.
+
+One user message can take several rounds: the model searches, reads the
+results, maybe opens a page, then writes its answer. Each round is one call
+to the model; tool results are fed back in as "tool" messages.
+"""
+
+import logging
+from collections.abc import AsyncIterator
+
+from app import approvals, llm
+from app.tools import TOOLS
+
+log = logging.getLogger(__name__)
+
+MAX_ROUNDS = 6  # stops a confused model from looping on tools forever
+
+
+async def run_turn(user: dict, messages: list[dict]) -> AsyncIterator[dict]:
+    """Yields events for the browser: queued, token, tool_start, approval, tool_end."""
+    schemas = [tool.schema() for tool in TOOLS.values()]
+
+    for _ in range(MAX_ROUNDS):
+        text, calls = "", []
+        if llm.gate.must_wait():
+            yield {"type": "queued"}
+        # The GPU slot is held only while the model generates, never while a tool
+        # runs or an approval waits, so one slow user can't block everyone else.
+        async with llm.gate.slot():
+            async for kind, value in llm.stream_chat(messages, schemas):
+                if kind == "text":
+                    text += value
+                    yield {"type": "token", "text": value}
+                else:
+                    calls.append(value)
+
+        messages.append({"role": "assistant", "content": text, "tool_calls": calls})
+        if not calls:
+            return
+
+        for call in calls:
+            name, args = call["name"], call.get("arguments") or {}
+            result = ""
+            async for event in run_tool(user, name, args):
+                if event["type"] == "result":
+                    result = event["text"]
+                else:
+                    yield event
+            messages.append({"role": "tool", "tool_name": name, "content": result})
+
+    yield {"type": "token", "text": "\n\n_Stopped: that took too many steps._"}
+
+
+async def run_tool(user: dict, name: str, args: dict) -> AsyncIterator[dict]:
+    """Runs one tool call, asking for approval first if needed.
+    Ends with a {"type": "result"} event holding the text for the model."""
+    tool = TOOLS.get(name)
+    if tool is None:
+        yield {"type": "result", "text": f"Error: there is no tool called {name}."}
+        return
+
+    label = tool.label(args)
+    yield {"type": "tool_start", "label": label}
+
+    if tool.risky and not user["full_access"]:
+        approval_id = approvals.open_request(user["id"])
+        yield {"type": "approval", "id": approval_id, "label": label, "args": args}
+        if not await approvals.wait(approval_id):
+            yield {"type": "tool_end", "status": "declined"}
+            yield {"type": "result", "text": "The user declined this action. Don't retry it."}
+            return
+
+    try:
+        result = await tool.run(user, **args)
+        status = "done"
+    except Exception as exc:
+        log.warning("Tool %s failed: %r", name, exc)
+        result, status = f"Error: {exc}", "error"
+
+    yield {"type": "tool_end", "status": status}
+    yield {"type": "result", "text": result}

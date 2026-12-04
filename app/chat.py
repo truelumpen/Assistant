@@ -8,9 +8,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from app import llm
+from app import agent, approvals, llm
 from app.auth import current_user
 from app.db import get_db
+from app.tools.memory import recall
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
@@ -20,11 +21,18 @@ HISTORY_LIMIT = 40
 
 
 def system_prompt(user: dict) -> str:
-    return (
+    prompt = (
         "You are Assistant, a helpful personal AI assistant. "
         "Be concise and friendly. Use Markdown when it helps readability. "
-        f"You are talking to {user['name']}. Today is {date.today():%A, %d %B %Y}."
+        f"You are talking to {user['name']}. Today is {date.today():%A, %d %B %Y}.\n\n"
+        "Use your tools when they help: search the web for anything current or uncertain "
+        "and cite the links you used. When the user shares a lasting fact about "
+        "themselves, save it with `remember`."
     )
+    if facts := recall(user["id"]):
+        prompt += "\n\nWhat you remember about the user (id: fact):\n"
+        prompt += "\n".join(f"- {m['id']}: {m['fact']}" for m in facts)
+    return prompt
 
 
 def owned_chat(db, chat_id: int, user: dict):
@@ -40,6 +48,40 @@ def owned_chat(db, chat_id: int, user: dict):
 @router.get("/me")
 def me(user: dict = Depends(current_user)):
     return user
+
+
+class UserSettings(BaseModel):
+    full_access: bool
+
+
+@router.put("/settings")
+def update_settings(body: UserSettings, user: dict = Depends(current_user)):
+    with get_db() as db:
+        db.execute("UPDATE users SET full_access = ? WHERE id = ?", (body.full_access, user["id"]))
+    return body
+
+
+@router.get("/memories")
+def list_memories(user: dict = Depends(current_user)):
+    return recall(user["id"])
+
+
+@router.delete("/memories/{memory_id}")
+def delete_memory(memory_id: int, user: dict = Depends(current_user)):
+    with get_db() as db:
+        db.execute("DELETE FROM memories WHERE id = ? AND user_id = ?", (memory_id, user["id"]))
+    return {"ok": True}
+
+
+class Decision(BaseModel):
+    approved: bool
+
+
+@router.post("/approvals/{approval_id}")
+def decide(approval_id: str, body: Decision, user: dict = Depends(current_user)):
+    if not approvals.answer(user["id"], approval_id, body.approved):
+        raise HTTPException(status_code=404, detail="Nothing waiting for approval")
+    return {"ok": True}
 
 
 @router.get("/chats")
@@ -74,9 +116,9 @@ def list_messages(chat_id: int, user: dict = Depends(current_user)):
     with get_db() as db:
         owned_chat(db, chat_id, user)
         rows = db.execute(
-            "SELECT role, content FROM messages WHERE chat_id = ? ORDER BY id", (chat_id,)
+            "SELECT role, content, steps FROM messages WHERE chat_id = ? ORDER BY id", (chat_id,)
         ).fetchall()
-    return [dict(r) for r in rows]
+    return [{**r, "steps": json.loads(r["steps"] or "[]")} for r in rows]
 
 
 class NewMessage(BaseModel):
@@ -114,25 +156,28 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
     history += [dict(r) for r in reversed(recent)]
 
     async def events():
-        reply = ""
+        reply, steps = "", []
         try:
-            if llm.gate.must_wait():
-                yield sse({"type": "queued"})
-            async with llm.gate.slot():
-                async for piece in llm.stream_chat(history):
-                    reply += piece
-                    yield sse({"type": "token", "text": piece})
+            async for event in agent.run_turn(user, history):
+                if event["type"] == "token":
+                    reply += event["text"]
+                elif event["type"] == "tool_start":
+                    steps.append({"label": event["label"], "status": "running"})
+                elif event["type"] == "tool_end":
+                    steps[-1]["status"] = event["status"]
+                yield sse(event)
             yield sse({"type": "done", "title": title})
         except Exception:
             log.exception("Reply failed for chat %s", chat_id)
             yield sse({"type": "error", "message": "The model is unreachable right now."})
         finally:
             # Runs even if the user closes the tab mid-reply: keep what was generated.
-            if reply:
+            if reply or steps:
                 with get_db() as db:
                     db.execute(
-                        "INSERT INTO messages (chat_id, role, content) VALUES (?, 'assistant', ?)",
-                        (chat_id, reply),
+                        "INSERT INTO messages (chat_id, role, content, steps) "
+                        "VALUES (?, 'assistant', ?, ?)",
+                        (chat_id, reply, json.dumps(steps) if steps else None),
                     )
 
     return StreamingResponse(events(), media_type="text/event-stream")

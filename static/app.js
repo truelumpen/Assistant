@@ -5,6 +5,8 @@ const els = {
   sidebar: $("sidebar"), scrim: $("scrim"), menu: $("menu"),
   chatList: $("chat-list"), newChat: $("new-chat"),
   avatar: $("avatar"), accountName: $("account-name"), logout: $("logout"),
+  settings: $("settings"), openSettings: $("open-settings"), closeSettings: $("close-settings"),
+  memoryList: $("memory-list"),
   title: $("chat-title"), messages: $("messages"), empty: $("empty"),
   composer: $("composer"), input: $("input"), send: $("send"),
 };
@@ -13,6 +15,7 @@ const state = {
   chats: [],          // [{id, title}], newest first
   currentId: null,    // null = a new chat that is not saved until the first message
   replying: false,    // true while a reply streams in
+  me: null,           // the logged-in user, from /api/me
 };
 
 // ---------- API ----------
@@ -36,18 +39,79 @@ function renderMarkdown(text) {
   return DOMPurify.sanitize(marked.parse(text));
 }
 
-function addMessage(role, text = "") {
+// Links in replies open in a new tab, so the chat stays put.
+DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+  if (node.tagName === "A") {
+    node.setAttribute("target", "_blank");
+    node.setAttribute("rel", "noopener noreferrer");
+  }
+});
+
+// Adds a message to the page. Assistant messages get a list of tool steps above the text.
+function addMessage(role, text = "", steps = []) {
   els.empty.hidden = true;
   const msg = document.createElement("div");
   msg.className = `msg ${role}`;
+  const stepList = document.createElement("div");
+  stepList.className = "steps";
   const bubble = document.createElement("div");
   bubble.className = "bubble";
   if (role === "assistant") bubble.innerHTML = renderMarkdown(text);
   else bubble.textContent = text;
-  msg.append(bubble);
+  msg.append(stepList, bubble);
   els.messages.append(msg);
+  steps.forEach((step) => addStep(stepList, step.label, step.status));
   scrollToBottom();
-  return bubble;
+  return { msg, stepList, bubble };
+}
+
+const STEP_ICONS = { running: "", done: "✓", declined: "✕", error: "!" };
+
+function addStep(stepList, label, status = "running") {
+  const step = document.createElement("div");
+  step.className = "step";
+  const icon = document.createElement("span");
+  icon.className = "step-icon";
+  const text = document.createElement("span");
+  text.textContent = label;
+  step.append(icon, text);
+  stepList.append(step);
+  setStepStatus(step, status);
+  return step;
+}
+
+function setStepStatus(step, status) {
+  step.dataset.status = status;
+  step.querySelector(".step-icon").textContent = STEP_ICONS[status] ?? "";
+}
+
+// A card asking the user to approve one action; resolves the server's wait.
+function addApproval(stepList, event) {
+  const card = document.createElement("div");
+  card.className = "approval";
+  const question = document.createElement("p");
+  question.textContent = `Allow: ${event.label}?`;
+  const details = document.createElement("pre");
+  details.textContent = JSON.stringify(event.args, null, 2);
+  const buttons = document.createElement("div");
+  buttons.className = "approval-buttons";
+
+  for (const [label, approved] of [["Allow", true], ["Deny", false]]) {
+    const btn = document.createElement("button");
+    btn.textContent = label;
+    btn.className = approved ? "primary" : "";
+    btn.onclick = async () => {
+      card.remove();
+      await api(`/api/approvals/${event.id}`, {
+        method: "POST",
+        body: JSON.stringify({ approved }),
+      });
+    };
+    buttons.append(btn);
+  }
+  card.append(question, details, buttons);
+  stepList.append(card);
+  scrollToBottom();
 }
 
 function scrollToBottom() {
@@ -98,7 +162,7 @@ async function openChat(id) {
   closeSidebar();
   clearMessages();
   const messages = await (await api(`/api/chats/${id}/messages`)).json();
-  messages.forEach((m) => addMessage(m.role, m.content));
+  messages.forEach((m) => addMessage(m.role, m.content, m.steps));
 }
 
 function newChat() {
@@ -131,8 +195,9 @@ async function sendMessage(text) {
   }
 
   addMessage("user", text);
-  const bubble = addMessage("assistant");
-  bubble.innerHTML = '<div class="typing"><span></span><span></span><span></span></div>';
+  const reply = addMessage("assistant");
+  const bubble = reply.bubble;
+  bubble.innerHTML = TYPING;
 
   try {
     const resp = await api(`/api/chats/${state.currentId}/messages`, {
@@ -145,7 +210,7 @@ async function sendMessage(text) {
       bubble.textContent = typeof detail === "string" ? detail : "Something went wrong.";
       return;
     }
-    await readStream(resp, bubble);
+    await readStream(resp, reply);
   } catch (err) {
     bubble.parentElement.className = "msg error";
     bubble.textContent = "Connection lost. Please try again.";
@@ -155,12 +220,15 @@ async function sendMessage(text) {
   }
 }
 
+const TYPING = '<div class="typing"><span></span><span></span><span></span></div>';
+
 // Reads Server-Sent Events off the response and paints the reply as it grows.
-async function readStream(resp, bubble) {
+async function readStream(resp, { msg, stepList, bubble }) {
   const reader = resp.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   let reply = "";
+  let step = null;  // the tool step currently running
 
   while (true) {
     const { value, done } = await reader.read();
@@ -176,19 +244,28 @@ async function readStream(resp, bubble) {
       const event = JSON.parse(part.slice(6));
 
       if (event.type === "queued") {
-        bubble.innerHTML = '<span class="muted">Lots of people are chatting right now, you\'re next in line…</span>';
+        if (!reply) bubble.innerHTML = '<span class="muted">Lots of people are chatting right now, you\'re next in line…</span>';
       } else if (event.type === "token") {
         reply += event.text;
         bubble.innerHTML = renderMarkdown(reply);
         scrollToBottom();
+      } else if (event.type === "tool_start") {
+        step = addStep(stepList, event.label);
+        if (!reply) bubble.innerHTML = TYPING;
+      } else if (event.type === "approval") {
+        setStepStatus(step, "waiting");
+        addApproval(stepList, event);
+      } else if (event.type === "tool_end") {
+        setStepStatus(step, event.status);
       } else if (event.type === "done") {
+        if (!reply) bubble.remove();  // only tool steps, no text
         const chat = state.chats.find((c) => c.id === state.currentId);
         if (chat && !chat.title) {
           chat.title = event.title;
           renderChatList();
         }
       } else if (event.type === "error") {
-        bubble.parentElement.className = "msg error";
+        msg.className = "msg error";
         bubble.textContent = event.message;
       }
     }
@@ -238,6 +315,51 @@ els.menu.onclick = () => els.sidebar.classList.add("open");
 els.scrim.onclick = closeSidebar;
 els.newChat.onclick = newChat;
 
+// ---------- Settings ----------
+
+async function openSettings() {
+  const access = state.me.full_access ? "full" : "ask";
+  document.querySelector(`input[name="access"][value="${access}"]`).checked = true;
+  els.memoryList.replaceChildren();
+  els.settings.showModal();
+  closeSidebar();
+
+  const memories = await (await api("/api/memories")).json();
+  if (!memories.length) {
+    const li = document.createElement("li");
+    li.className = "muted";
+    li.textContent = "Nothing yet. Tell it about yourself and it will remember.";
+    els.memoryList.append(li);
+  }
+  for (const memory of memories) {
+    const li = document.createElement("li");
+    const fact = document.createElement("span");
+    fact.textContent = memory.fact;
+    const del = document.createElement("button");
+    del.className = "link-btn";
+    del.textContent = "Forget";
+    del.onclick = async () => {
+      await api(`/api/memories/${memory.id}`, { method: "DELETE" });
+      li.remove();
+    };
+    li.append(fact, del);
+    els.memoryList.append(li);
+  }
+}
+
+document.querySelectorAll('input[name="access"]').forEach((radio) => {
+  radio.onchange = async () => {
+    const full_access = radio.value === "full";
+    await api("/api/settings", { method: "PUT", body: JSON.stringify({ full_access }) });
+    state.me.full_access = full_access;
+  };
+});
+
+els.openSettings.onclick = openSettings;
+els.closeSettings.onclick = () => els.settings.close();
+// Clicking the dark backdrop around the dialog closes it.
+els.settings.onclick = (e) => { if (e.target === els.settings) els.settings.close(); };
+
 els.logout.onclick = async () => {
   await api("/auth/logout", { method: "POST" });
   location.href = "/login";
@@ -246,7 +368,7 @@ els.logout.onclick = async () => {
 // ---------- Start ----------
 
 (async function start() {
-  const me = await (await api("/api/me")).json();
+  const me = (state.me = await (await api("/api/me")).json());
   els.accountName.textContent = me.name;
   if (me.picture) els.avatar.src = me.picture;
   else els.avatar.hidden = true;

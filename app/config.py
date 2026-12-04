@@ -17,6 +17,10 @@ class Settings(BaseSettings):
 
     ollama_url: str = "http://localhost:11434"
     model: str = "qwen3.5:9b"
+    # Context window in tokens. Ollama's default is too small for web pages and tool results.
+    num_ctx: int = 16384
+
+    searxng_url: str = "http://localhost:8888"
 
     # The GPU serves `max_parallel` replies at once; up to `max_waiting` more
     # queue behind them. Anyone beyond that gets a "high usage" message.

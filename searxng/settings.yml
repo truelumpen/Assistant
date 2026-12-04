@@ -1,0 +1,16 @@
+# SearXNG: a self-hosted meta search engine, used by the web_search tool.
+# Only the changes from the defaults are listed here.
+use_default_settings: true
+
+server:
+  # Overridden by the SEARXNG_SECRET environment variable.
+  secret_key: "set-SEARXNG_SECRET-instead"
+  # The limiter protects public instances from bots; this one is private to the app.
+  limiter: false
+  image_proxy: false
+
+search:
+  # The app asks for JSON results.
+  formats:
+    - html
+    - json

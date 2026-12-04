@@ -2,11 +2,25 @@ services:
   app:
     build: .
     env_file: .env
-    # Host networking: the app reaches Ollama at localhost:11434 and cloudflared
-    # reaches the app at localhost:8100, with no ports opened to the network.
+    # Host networking: the app reaches Ollama at localhost:11434 and SearXNG at
+    # localhost:8888, and cloudflared reaches the app at localhost:8100, with
+    # no ports opened to the network.
     network_mode: host
     volumes:
       - assistant-data:/app/data
+    depends_on:
+      - searxng
+    restart: unless-stopped
+
+  # Private search engine for the web_search tool.
+  searxng:
+    image: searxng/searxng
+    ports:
+      - "127.0.0.1:8888:8080"
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?set SEARXNG_SECRET in .env}
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
     restart: unless-stopped
 
 volumes:

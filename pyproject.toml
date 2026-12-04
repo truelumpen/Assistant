@@ -9,6 +9,7 @@ dependencies = [
     "httpx>=0.29.0",
     "itsdangerous>=2.2.0",
     "pydantic-settings>=2.16.4",
+    "trafilatura>=2.4.0",
     "uvicorn[standard]>=0.55.0",
 ]
 

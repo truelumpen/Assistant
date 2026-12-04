@@ -41,13 +41,16 @@ class GpuGate:
 gate = GpuGate(settings.max_parallel, settings.max_waiting)
 
 
-async def stream_chat(messages: list[dict]) -> AsyncIterator[str]:
-    """Yields the reply piece by piece as Ollama generates it."""
+async def stream_chat(messages: list[dict], tools: list[dict]) -> AsyncIterator[tuple[str, object]]:
+    """Yields ("text", str) as the reply is generated, and ("tool_call", dict) when
+    the model asks to use a tool. Ollama sends each tool call whole, in one chunk."""
     payload = {
         "model": settings.model,
         "messages": messages,
+        "tools": tools,
         "stream": True,
         "think": False,  # skip the hidden reasoning pass: faster replies
+        "options": {"num_ctx": settings.num_ctx},
     }
     # Generous read timeout: a cold model can take a while to load into VRAM.
     timeout = httpx.Timeout(10, read=300)
@@ -61,5 +64,8 @@ async def stream_chat(messages: list[dict]) -> AsyncIterator[str]:
                 chunk = json.loads(line)
                 if "error" in chunk:
                     raise RuntimeError(chunk["error"])
-                if text := chunk.get("message", {}).get("content"):
-                    yield text
+                message = chunk.get("message", {})
+                if text := message.get("content"):
+                    yield "text", text
+                for call in message.get("tool_calls") or []:
+                    yield "tool_call", call["function"]

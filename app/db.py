@@ -1,4 +1,4 @@
-"""SQLite storage: users, their chats, and the messages in each chat."""
+"""SQLite storage: users, their chats and messages, and what the assistant remembers."""
 
 import sqlite3
 from collections.abc import Iterator
@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS users (
     email      TEXT NOT NULL,
     name       TEXT NOT NULL,
     picture    TEXT,
+    -- 0: ask before risky actions, 1: run them without asking
+    full_access INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -30,6 +32,14 @@ CREATE TABLE IF NOT EXISTS messages (
     chat_id    INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
     role       TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
     content    TEXT NOT NULL,
+    steps      TEXT,                   -- JSON list of tool steps shown above a reply
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS memories (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    fact       TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 

@@ -1,8 +1,9 @@
 # Assistant
 
 A self-hosted personal AI assistant that runs on a single home GPU.
-Sign in with Google, chat, and watch replies stream in, all served from an
-RTX 3060 (12 GB) running [Ollama](https://ollama.com) with `qwen3.5:9b`.
+Sign in with Google and chat. It searches the web, reads pages, remembers what
+you tell it, and asks before doing anything on your behalf. Everything is served
+from an RTX 3060 (12 GB) running [Ollama](https://ollama.com) with `qwen3.5:9b`.
 
 Live at **assistant.truelumpen.dev** (online 09:00–21:00, when the server is on).
 
@@ -10,10 +11,21 @@ Live at **assistant.truelumpen.dev** (online 09:00–21:00, when the server is o
 
 ```
 Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (GPU)
-                                             │
-                                          SQLite
+                                          │      │
+                                       SQLite  SearXNG
 ```
 
+- **Agent loop.** The model can call tools. Their results go back to the model,
+  and it keeps going until it can answer, up to six rounds (`app/agent.py`).
+  Each tool is a small async function with a description (`app/tools/`).
+- **Approval gate.** Tools that act on the world are marked `risky`. In
+  "Ask me first" mode the reply pauses on an Allow/Deny card until the user
+  decides (`app/approvals.py`). Users can switch to full permission in Settings.
+- **Memory.** The model saves short facts with `remember`. They go into
+  every new conversation and can be reviewed and deleted in Settings.
+- **Safe web reading.** `open_page` refuses localhost and private-network
+  addresses, including through redirects, so the server can't be turned
+  against its own network.
 - **One GPU, many users.** A small gate lets two replies generate at once and
   queues eight more. Anyone past that is told it's busy instead of the server
   falling over (`app/llm.py`).
@@ -26,7 +38,7 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
 ## Roadmap
 
 - [x] Phase 1: Google login, streaming chat, chat history, load limits, mobile layout
-- [ ] Phase 2: tool use with an approval toggle, web search, long-term memory
+- [x] Phase 2: tool use with an approval toggle, web search, long-term memory
 - [ ] Phase 3: file and image uploads, voice input
 - [ ] Phase 4: a sandboxed terminal and browser for each user, with a live view
 - [ ] Phase 5: plugins page (Gmail, Google Calendar), reminders
@@ -34,11 +46,12 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
 
 ## Run it locally
 
-Needs [uv](https://docs.astral.sh/uv/) and a running Ollama.
+Needs [uv](https://docs.astral.sh/uv/), Docker and a running Ollama.
 
 ```bash
-cp .env.example .env        # then fill in SESSION_SECRET and the Google keys
+cp .env.example .env        # then fill in the secrets and the Google keys
 ollama pull qwen3.5:9b
+docker compose up -d searxng
 uv run uvicorn app.main:app --reload
 ```
 

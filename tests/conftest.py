@@ -44,15 +44,28 @@ def alice(client):
     return user
 
 
+class FakeModel:
+    """Stands in for Ollama. Plays one scripted round per call to the model.
+
+    A round is a list of strings (text pieces) and dicts (tool calls). With no
+    script it answers "Hello there!" in three pieces.
+    """
+
+    def __init__(self):
+        self.rounds: list[list] = []
+        self.seen: list[list[dict]] = []  # the messages sent on each call
+
+    async def stream_chat(self, messages, tools):
+        self.seen.append([dict(m) for m in messages])
+        for item in self.rounds.pop(0) if self.rounds else ["Hello", " there", "!"]:
+            if isinstance(item, str):
+                yield "text", item
+            else:
+                yield "tool_call", item
+
+
 @pytest.fixture
 def fake_model(monkeypatch):
-    """Replaces Ollama with a model that always answers 'Hello there!' in three pieces."""
-    seen = []
-
-    async def stream_chat(messages):
-        seen.append(messages)
-        for piece in ["Hello", " there", "!"]:
-            yield piece
-
-    monkeypatch.setattr(llm, "stream_chat", stream_chat)
-    return seen
+    model = FakeModel()
+    monkeypatch.setattr(llm, "stream_chat", model.stream_chat)
+    return model

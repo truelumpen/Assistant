@@ -26,8 +26,8 @@ def test_reply_streams_and_is_saved(client, alice, fake_model):
     assert [e["text"] for e in events if e["type"] == "token"] == ["Hello", " there", "!"]
     assert events[-1] == {"type": "done", "title": "Hi!"}
     assert client.get(f"/api/chats/{chat['id']}/messages").json() == [
-        {"role": "user", "content": "Hi!"},
-        {"role": "assistant", "content": "Hello there!"},
+        {"role": "user", "content": "Hi!", "steps": []},
+        {"role": "assistant", "content": "Hello there!", "steps": []},
     ]
     assert client.get("/api/chats").json() == [{"id": chat["id"], "title": "Hi!"}]
 
@@ -37,7 +37,7 @@ def test_model_gets_system_prompt_and_history(client, alice, fake_model):
     client.post(f"/api/chats/{chat['id']}/messages", json={"content": "First"})
     client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Second"})
 
-    sent = fake_model[-1]
+    sent = fake_model.seen[-1]
     assert sent[0]["role"] == "system" and "Alice" in sent[0]["content"]
     assert [m["content"] for m in sent[1:]] == ["First", "Hello there!", "Second"]
 
@@ -74,7 +74,7 @@ def test_busy_gpu_is_refused_without_saving(client, alice, fake_model, monkeypat
 
 
 def test_model_failure_reports_error(client, alice, monkeypatch):
-    async def broken(messages):
+    async def broken(messages, tools):
         raise ConnectionError("ollama down")
         yield  # makes this an async generator
 

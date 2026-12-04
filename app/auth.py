@@ -62,7 +62,7 @@ def current_user(request: Request) -> dict:
     if user_id is not None:
         with get_db() as db:
             row = db.execute(
-                "SELECT id, email, name, picture FROM users WHERE id = ?", (user_id,)
+                "SELECT id, email, name, picture, full_access FROM users WHERE id = ?", (user_id,)
             ).fetchone()
         if row:
             return dict(row)

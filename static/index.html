@@ -14,7 +14,7 @@
       <div class="account">
         <img class="avatar" id="avatar" alt="" referrerpolicy="no-referrer">
         <span class="account-name" id="account-name"></span>
-        <button class="link-btn" id="logout">Log out</button>
+        <button class="link-btn" id="open-settings">Settings</button>
       </div>
     </aside>
     <div class="scrim" id="scrim"></div>
@@ -37,6 +37,32 @@
       </form>
     </main>
   </div>
+
+  <dialog class="settings" id="settings">
+    <header class="settings-head">
+      <h2>Settings</h2>
+      <button class="icon-btn" id="close-settings" aria-label="Close">✕</button>
+    </header>
+
+    <section>
+      <h3>Actions</h3>
+      <p class="muted small">Before the assistant does something on your behalf, like sending or deleting:</p>
+      <div class="segmented" role="radiogroup">
+        <label><input type="radio" name="access" value="ask"> Ask me first</label>
+        <label><input type="radio" name="access" value="full"> Full permission</label>
+      </div>
+    </section>
+
+    <section>
+      <h3>Memory</h3>
+      <p class="muted small">What the assistant remembers about you, across all chats.</p>
+      <ul class="memory-list" id="memory-list"></ul>
+    </section>
+
+    <footer>
+      <button class="link-btn" id="logout">Log out</button>
+    </footer>
+  </dialog>
 
   <script src="/static/vendor/marked.min.js"></script>
   <script src="/static/vendor/purify.min.js"></script>
