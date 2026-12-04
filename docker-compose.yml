@@ -1,0 +1,13 @@
+services:
+  app:
+    build: .
+    env_file: .env
+    # Host networking: the app reaches Ollama at localhost:11434 and cloudflared
+    # reaches the app at localhost:8100, with no ports opened to the network.
+    network_mode: host
+    volumes:
+      - assistant-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  assistant-data:

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <title>Assistant</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <button class="new-chat" id="new-chat">+ New chat</button>
+      <nav class="chat-list" id="chat-list"></nav>
+      <div class="account">
+        <img class="avatar" id="avatar" alt="" referrerpolicy="no-referrer">
+        <span class="account-name" id="account-name"></span>
+        <button class="link-btn" id="logout">Log out</button>
+      </div>
+    </aside>
+    <div class="scrim" id="scrim"></div>
+
+    <main class="chat">
+      <header class="topbar">
+        <button class="icon-btn" id="menu" aria-label="Open chats">☰</button>
+        <span class="topbar-title" id="chat-title">Assistant</span>
+      </header>
+
+      <section class="messages" id="messages">
+        <div class="empty" id="empty">
+          <h1>What can I do for you?</h1>
+        </div>
+      </section>
+
+      <form class="composer" id="composer">
+        <textarea id="input" rows="1" placeholder="Message Assistant" autofocus></textarea>
+        <button type="submit" class="send" id="send" aria-label="Send">↑</button>
+      </form>
+    </main>
+  </div>
+
+  <script src="/static/vendor/marked.min.js"></script>
+  <script src="/static/vendor/purify.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
