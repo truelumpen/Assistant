@@ -27,7 +27,16 @@ class Settings(BaseSettings):
     max_parallel: int = 2
     max_waiting: int = 8
 
-    db_path: str = "data/assistant.db"
+    # Everything the app stores lives here: the database, uploads, the speech model.
+    data_dir: str = "data"
+
+    # Speech-to-text runs on the CPU by default, leaving all the VRAM to the chat model.
+    whisper_model: str = "small"
+    whisper_device: str = "cpu"
+
+    @property
+    def db_path(self) -> str:
+        return f"{self.data_dir}/assistant.db"
 
 
 settings = Settings()

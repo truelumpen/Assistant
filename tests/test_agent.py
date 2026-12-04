@@ -54,6 +54,7 @@ def test_tool_result_goes_back_to_the_model(client, alice, fake_model):
         "role": "assistant",
         "content": "Noted!",
         "steps": [{"label": "Saving to memory", "status": "done"}],
+        "attachments": [],
     }
 
 

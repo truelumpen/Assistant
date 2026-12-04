@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS messages (
     role       TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
     content    TEXT NOT NULL,
     steps      TEXT,                   -- JSON list of tool steps shown above a reply
+    attachments TEXT,                  -- JSON list of upload ids
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -40,6 +41,16 @@ CREATE TABLE IF NOT EXISTS memories (
     id         INTEGER PRIMARY KEY,
     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     fact       TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS uploads (
+    id         TEXT PRIMARY KEY,       -- random, also the file name on disk
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,          -- the original file name
+    kind       TEXT NOT NULL CHECK (kind IN ('image', 'document')),
+    mime       TEXT NOT NULL,
+    text       TEXT,                   -- extracted text, for documents
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 

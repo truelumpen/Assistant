@@ -26,8 +26,8 @@ def test_reply_streams_and_is_saved(client, alice, fake_model):
     assert [e["text"] for e in events if e["type"] == "token"] == ["Hello", " there", "!"]
     assert events[-1] == {"type": "done", "title": "Hi!"}
     assert client.get(f"/api/chats/{chat['id']}/messages").json() == [
-        {"role": "user", "content": "Hi!", "steps": []},
-        {"role": "assistant", "content": "Hello there!", "steps": []},
+        {"role": "user", "content": "Hi!", "steps": [], "attachments": []},
+        {"role": "assistant", "content": "Hello there!", "steps": [], "attachments": []},
     ]
     assert client.get("/api/chats").json() == [{"id": chat["id"], "title": "Hi!"}]
 

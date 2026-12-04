@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import auth, chat
+from app import auth, chat, uploads, voice
 from app.config import settings
 from app.db import init_db
 
@@ -31,6 +31,8 @@ app.add_middleware(
 )
 app.include_router(auth.router)
 app.include_router(chat.router)
+app.include_router(uploads.router)
+app.include_router(voice.router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 

@@ -100,15 +100,45 @@ button { font: inherit; color: inherit; cursor: pointer; }
 @keyframes pulse { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
 
 .composer {
-  display: flex; align-items: flex-end; gap: 8px;
   width: calc(100% - 32px); max-width: 720px; margin: 0 auto 20px;
-  border: 1px solid var(--border); border-radius: 24px; padding: 8px 8px 8px 18px;
+  border: 1px solid var(--border); border-radius: 24px; padding: 8px;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04);
 }
+.composer-row { display: flex; align-items: flex-end; gap: 4px; }
+.pending:empty { display: none; }
+.pending { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 4px 8px; }
+
+.tool-btn {
+  width: 36px; height: 36px; flex-shrink: 0; display: grid; place-items: center;
+  border: 0; border-radius: 50%; background: none; color: var(--muted);
+}
+.tool-btn:hover { background: var(--panel); color: var(--text); }
+.tool-btn.recording { background: #fdecea; color: #c0392b; animation: breathe 1.4s infinite ease-in-out; }
+.tool-btn.transcribing { opacity: 0.4; pointer-events: none; }
+@keyframes breathe { 50% { box-shadow: 0 0 0 6px rgba(192, 57, 43, 0.12); } }
+
+.file-chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 240px;
+  padding: 5px 10px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--bg); color: var(--text); font-size: 0.85rem; text-decoration: none;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* A document icon drawn in CSS, so it looks the same without an emoji font. */
+.file-chip::before {
+  content: ""; width: 14px; height: 14px; flex-shrink: 0; background: currentColor; opacity: 0.6;
+  -webkit-mask: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>') center / contain no-repeat;
+  mask: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>') center / contain no-repeat;
+}
+.file-chip.uploading { opacity: 0.5; }
+.file-chip button { border: 0; background: none; color: var(--muted); padding: 0 2px; }
+
+.attachments { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-bottom: 6px; }
+.msg.user { flex-direction: column; align-items: flex-end; }
+.thumb img { display: block; max-width: 220px; max-height: 220px; border-radius: 12px; border: 1px solid var(--border); }
 .composer:focus-within { border-color: #cfcfd3; }
 .composer textarea {
   flex: 1; border: 0; outline: none; resize: none; font: inherit; line-height: 1.5;
-  padding: 6px 0; max-height: 200px; background: transparent;
+  padding: 6px 4px; max-height: 200px; background: transparent;
 }
 .send {
   width: 36px; height: 36px; flex-shrink: 0; border: 0; border-radius: 50%;

@@ -41,6 +41,20 @@ class GpuGate:
 gate = GpuGate(settings.max_parallel, settings.max_waiting)
 
 
+_capabilities: list[str] | None = None
+
+
+async def supports_vision() -> bool:
+    """Whether the model can read images. Asked once, then remembered."""
+    global _capabilities
+    if _capabilities is None:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.post(f"{settings.ollama_url}/api/show", json={"model": settings.model})
+            resp.raise_for_status()
+        _capabilities = resp.json().get("capabilities", [])
+    return "vision" in _capabilities
+
+
 async def stream_chat(messages: list[dict], tools: list[dict]) -> AsyncIterator[tuple[str, object]]:
     """Yields ("text", str) as the reply is generated, and ("tool_call", dict) when
     the model asks to use a tool. Ollama sends each tool call whole, in one chunk."""

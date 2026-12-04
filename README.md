@@ -23,6 +23,11 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
   decides (`app/approvals.py`). Users can switch to full permission in Settings.
 - **Memory.** The model saves short facts with `remember`. They go into
   every new conversation and can be reviewed and deleted in Settings.
+- **Files, images and voice.** Uploaded documents (PDF, Word, text, code)
+  are turned into text once, at upload time. Images go to the model as they are
+  when it supports vision. Voice clips are transcribed by Whisper on the CPU,
+  which leaves all the VRAM for the chat model. The text lands in the message
+  box so you can check it before sending (`app/uploads.py`, `app/voice.py`).
 - **Safe web reading.** `open_page` refuses localhost and private-network
   addresses, including through redirects, so the server can't be turned
   against its own network.
@@ -39,7 +44,7 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
 
 - [x] Phase 1: Google login, streaming chat, chat history, load limits, mobile layout
 - [x] Phase 2: tool use with an approval toggle, web search, long-term memory
-- [ ] Phase 3: file and image uploads, voice input
+- [x] Phase 3: file and image uploads, voice input
 - [ ] Phase 4: a sandboxed terminal and browser for each user, with a live view
 - [ ] Phase 5: plugins page (Gmail, Google Calendar), reminders
 - [ ] Phase 6: desktop bridge to your own computer, Telegram / Slack / Discord

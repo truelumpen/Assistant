@@ -1,0 +1,120 @@
+"""File and image uploads.
+
+Files are uploaded as soon as the user picks them, before the message is sent.
+Documents have their text extracted once, at upload; that text is what the
+model reads. Images are passed to the model as they are.
+"""
+
+import asyncio
+import io
+import secrets
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+
+from app.auth import current_user
+from app.config import settings
+from app.db import get_db
+
+router = APIRouter(prefix="/api")
+
+MAX_BYTES = 10 * 1024 * 1024
+DOC_CHARS = 12_000  # about 3,000 tokens: a long document still leaves room to talk
+IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+TEXT_SUFFIXES = {
+    ".txt", ".md", ".csv", ".json", ".yaml", ".yml", ".xml", ".html", ".log",
+    ".py", ".js", ".ts", ".java", ".c", ".cpp", ".go", ".rs", ".sh", ".sql",
+}
+
+
+def upload_dir() -> Path:
+    return Path(settings.data_dir) / "uploads"
+
+
+def extract_text(name: str, data: bytes) -> str | None:
+    """The readable text of a document, or None if the type isn't supported."""
+    suffix = Path(name).suffix.lower()
+    if suffix == ".pdf":
+        from pypdf import PdfReader
+
+        text = "\n\n".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(data)).pages)
+    elif suffix == ".docx":
+        from docx import Document
+
+        text = "\n".join(p.text for p in Document(io.BytesIO(data)).paragraphs)
+    elif suffix in TEXT_SUFFIXES:
+        text = data.decode("utf-8", errors="replace")
+    else:
+        return None
+    text = text.strip()
+    if len(text) > DOC_CHARS:
+        text = text[:DOC_CHARS] + "\n\n[document cut off here]"
+    return text
+
+
+@router.post("/uploads")
+async def upload(file: UploadFile, user: dict = Depends(current_user)):
+    data = await file.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise HTTPException(status_code=413, detail="Files can be at most 10 MB.")
+
+    name = Path(file.filename or "file").name
+    if file.content_type in IMAGE_TYPES:
+        kind, text = "image", None
+    else:
+        kind = "document"
+        try:
+            text = await asyncio.to_thread(extract_text, name, data)
+        except Exception:
+            raise HTTPException(status_code=422, detail=f"Couldn't read {name}.")
+        if text is None:
+            raise HTTPException(
+                status_code=415, detail="Supported: images, PDF, Word (.docx) and text files."
+            )
+        if not text:
+            raise HTTPException(status_code=422, detail=f"{name} has no readable text.")
+
+    upload_id = secrets.token_hex(16)
+    upload_dir().mkdir(parents=True, exist_ok=True)
+    (upload_dir() / upload_id).write_bytes(data)
+    with get_db() as db:
+        db.execute(
+            "INSERT INTO uploads (id, user_id, name, kind, mime, text) VALUES (?, ?, ?, ?, ?, ?)",
+            (upload_id, user["id"], name, kind, file.content_type or "application/octet-stream", text),
+        )
+    return {"id": upload_id, "name": name, "kind": kind}
+
+
+@router.get("/uploads/{upload_id}")
+def download(upload_id: str, user: dict = Depends(current_user)):
+    row = get_uploads(user["id"], [upload_id])
+    if not row:
+        raise HTTPException(status_code=404, detail="File not found")
+    item = row[0]
+    return FileResponse(
+        upload_dir() / item["id"],
+        # The type stored at upload; nosniff stops the browser from guessing
+        # otherwise, so an "image" can never be run as a page.
+        media_type=item["mime"],
+        headers={"X-Content-Type-Options": "nosniff"},
+        content_disposition_type="inline" if item["kind"] == "image" else "attachment",
+        filename=item["name"],
+    )
+
+
+def get_uploads(user_id: int, ids: list[str]) -> list[dict]:
+    """This user's uploads with these ids, in the given order. Others' ids are skipped."""
+    if not ids:
+        return []
+    with get_db() as db:
+        rows = db.execute(
+            f"SELECT * FROM uploads WHERE user_id = ? AND id IN ({','.join('?' * len(ids))})",
+            (user_id, *ids),
+        ).fetchall()
+    by_id = {r["id"]: dict(r) for r in rows}
+    return [by_id[i] for i in ids if i in by_id]
+
+
+def read_image(upload_id: str) -> bytes:
+    return (upload_dir() / upload_id).read_bytes()

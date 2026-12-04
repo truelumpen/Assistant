@@ -9,6 +9,7 @@ const els = {
   memoryList: $("memory-list"),
   title: $("chat-title"), messages: $("messages"), empty: $("empty"),
   composer: $("composer"), input: $("input"), send: $("send"),
+  pending: $("pending"), attach: $("attach"), fileInput: $("file-input"), mic: $("mic"),
 };
 
 const state = {
@@ -16,15 +17,15 @@ const state = {
   currentId: null,    // null = a new chat that is not saved until the first message
   replying: false,    // true while a reply streams in
   me: null,           // the logged-in user, from /api/me
+  pending: [],        // files picked for the next message: {id, name, kind, uploading}
 };
 
 // ---------- API ----------
 
 async function api(path, options = {}) {
-  const resp = await fetch(path, {
-    headers: { "Content-Type": "application/json" },
-    ...options,
-  });
+  // JSON bodies get a JSON header; FormData (file uploads) sets its own.
+  const headers = typeof options.body === "string" ? { "Content-Type": "application/json" } : {};
+  const resp = await fetch(path, { headers, ...options });
   if (resp.status === 401) {
     location.href = "/login";
     throw new Error("Not logged in");
@@ -48,10 +49,11 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
 });
 
 // Adds a message to the page. Assistant messages get a list of tool steps above the text.
-function addMessage(role, text = "", steps = []) {
+function addMessage(role, text = "", steps = [], attachments = []) {
   els.empty.hidden = true;
   const msg = document.createElement("div");
   msg.className = `msg ${role}`;
+  if (attachments.length) msg.append(renderAttachments(attachments));
   const stepList = document.createElement("div");
   stepList.className = "steps";
   const bubble = document.createElement("div");
@@ -59,10 +61,34 @@ function addMessage(role, text = "", steps = []) {
   if (role === "assistant") bubble.innerHTML = renderMarkdown(text);
   else bubble.textContent = text;
   msg.append(stepList, bubble);
+  if (!text && role === "user") bubble.remove();  // a message that is only files
   els.messages.append(msg);
   steps.forEach((step) => addStep(stepList, step.label, step.status));
   scrollToBottom();
   return { msg, stepList, bubble };
+}
+
+// Images as thumbnails, documents as named chips; both open the file.
+function renderAttachments(attachments) {
+  const box = document.createElement("div");
+  box.className = "attachments";
+  for (const file of attachments) {
+    const link = document.createElement("a");
+    link.href = `/api/uploads/${file.id}`;
+    link.target = "_blank";
+    if (file.kind === "image") {
+      const img = document.createElement("img");
+      img.src = link.href;
+      img.alt = file.name;
+      link.className = "thumb";
+      link.append(img);
+    } else {
+      link.className = "file-chip";
+      link.textContent = file.name;
+    }
+    box.append(link);
+  }
+  return box;
 }
 
 const STEP_ICONS = { running: "", done: "✓", declined: "✕", error: "!" };
@@ -162,7 +188,7 @@ async function openChat(id) {
   closeSidebar();
   clearMessages();
   const messages = await (await api(`/api/chats/${id}/messages`)).json();
-  messages.forEach((m) => addMessage(m.role, m.content, m.steps));
+  messages.forEach((m) => addMessage(m.role, m.content, m.steps, m.attachments));
 }
 
 function newChat() {
@@ -182,7 +208,7 @@ async function deleteChat(id) {
   else renderChatList();
 }
 
-async function sendMessage(text) {
+async function sendMessage(text, attachments) {
   state.replying = true;
   updateSendButton();
 
@@ -194,7 +220,7 @@ async function sendMessage(text) {
     renderChatList();
   }
 
-  addMessage("user", text);
+  addMessage("user", text, [], attachments);
   const reply = addMessage("assistant");
   const bubble = reply.bubble;
   bubble.innerHTML = TYPING;
@@ -202,7 +228,7 @@ async function sendMessage(text) {
   try {
     const resp = await api(`/api/chats/${state.currentId}/messages`, {
       method: "POST",
-      body: JSON.stringify({ content: text }),
+      body: JSON.stringify({ content: text, attachments: attachments.map((f) => f.id) }),
     });
     if (!resp.ok) {
       const { detail } = await resp.json();
@@ -275,7 +301,9 @@ async function readStream(resp, { msg, stepList, bubble }) {
 // ---------- Composer ----------
 
 function updateSendButton() {
-  els.send.disabled = state.replying || !els.input.value.trim();
+  const uploading = state.pending.some((f) => f.uploading);
+  const empty = !els.input.value.trim() && !state.pending.length;
+  els.send.disabled = state.replying || uploading || empty;
 }
 
 function autoGrow() {
@@ -285,12 +313,103 @@ function autoGrow() {
 
 els.composer.addEventListener("submit", (e) => {
   e.preventDefault();
+  if (els.send.disabled) return;
   const text = els.input.value.trim();
-  if (!text || state.replying) return;
+  const attachments = state.pending;
+  state.pending = [];
+  renderPending();
   els.input.value = "";
   autoGrow();
-  sendMessage(text);
+  sendMessage(text, attachments);
 });
+
+// ---------- Attachments ----------
+
+function renderPending() {
+  els.pending.replaceChildren(
+    ...state.pending.map((file) => {
+      const chip = document.createElement("span");
+      chip.className = "file-chip" + (file.uploading ? " uploading" : "");
+      chip.textContent = file.name;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "✕";
+      remove.setAttribute("aria-label", `Remove ${file.name}`);
+      remove.onclick = () => {
+        state.pending = state.pending.filter((f) => f !== file);
+        renderPending();
+      };
+      chip.append(remove);
+      return chip;
+    })
+  );
+  updateSendButton();
+}
+
+async function uploadFile(file) {
+  const entry = { name: file.name, uploading: true };
+  state.pending.push(entry);
+  renderPending();
+
+  const form = new FormData();
+  form.append("file", file);
+  const resp = await api("/api/uploads", { method: "POST", body: form });
+  if (resp.ok) {
+    Object.assign(entry, await resp.json(), { uploading: false });
+  } else {
+    const { detail } = await resp.json();
+    state.pending = state.pending.filter((f) => f !== entry);
+    alert(typeof detail === "string" ? detail : `Couldn't upload ${file.name}.`);
+  }
+  renderPending();
+}
+
+els.attach.onclick = () => els.fileInput.click();
+els.fileInput.onchange = () => {
+  [...els.fileInput.files].forEach(uploadFile);
+  els.fileInput.value = "";  // so picking the same file again still fires
+};
+
+// ---------- Voice input ----------
+
+let recorder = null;
+
+els.mic.onclick = async () => {
+  if (recorder) {
+    recorder.stop();  // the onstop handler below sends the clip
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch {
+    alert("Microphone access is blocked. Allow it in your browser to use voice input.");
+    return;
+  }
+  const chunks = [];
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = (e) => chunks.push(e.data);
+  recorder.onstop = async () => {
+    stream.getTracks().forEach((track) => track.stop());  // turns off the mic indicator
+    recorder = null;
+    els.mic.className = "tool-btn transcribing";
+
+    const form = new FormData();
+    form.append("audio", new Blob(chunks, { type: chunks[0]?.type }), "clip");
+    const resp = await api("/api/transcribe", { method: "POST", body: form });
+    els.mic.className = "tool-btn";
+    if (!resp.ok) return alert("Couldn't understand that recording.");
+
+    // The text goes into the box, not straight to the chat, so it can be checked first.
+    const { text } = await resp.json();
+    els.input.value = [els.input.value.trim(), text].filter(Boolean).join(" ");
+    autoGrow();
+    updateSendButton();
+    els.input.focus();
+  };
+  recorder.start();
+  els.mic.className = "tool-btn recording";
+};
 
 els.input.addEventListener("input", () => {
   autoGrow();

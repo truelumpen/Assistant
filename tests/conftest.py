@@ -27,7 +27,7 @@ def make_user(sub: str) -> dict:
 @pytest.fixture(autouse=True)
 def fresh_db(tmp_path, monkeypatch):
     """Every test starts with an empty database of its own."""
-    monkeypatch.setattr(settings, "db_path", str(tmp_path / "test.db"))
+    monkeypatch.setattr(settings, "data_dir", str(tmp_path))
 
 
 @pytest.fixture

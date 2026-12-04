@@ -6,9 +6,13 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "authlib>=1.9.11",
     "fastapi>=0.165.1",
+    "faster-whisper>=1.2.1",
     "httpx>=0.29.0",
     "itsdangerous>=2.2.0",
     "pydantic-settings>=2.16.4",
+    "pypdf>=7.2.0",
+    "python-docx>=1.2.0",
+    "python-multipart>=0.0.34",
     "trafilatura>=2.4.0",
     "uvicorn[standard]>=0.55.0",
 ]
@@ -22,6 +26,9 @@ dev = [
 pythonpath = ["."]
 
 [tool.uv]
-# FastAPI's telemetry calls opentelemetry's get_logger with the pre-1.46 signature.
-# Drop this cap once FastAPI supports opentelemetry-api 1.46.
-constraint-dependencies = ["opentelemetry-api<1.46"]
+constraint-dependencies = [
+    # FastAPI's telemetry calls get_logger with the pre-1.46 signature.
+    "opentelemetry-api<1.46",
+    # faster-whisper passes av.open(metadata_errors=...), which PyAV 19 removed.
+    "av<19",
+]

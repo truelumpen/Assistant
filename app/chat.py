@@ -1,17 +1,19 @@
 """Chat API: list, create and delete chats, and send a message with a streamed reply."""
 
+import base64
 import json
 import logging
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app import agent, approvals, llm
 from app.auth import current_user
 from app.db import get_db
 from app.tools.memory import recall
+from app.uploads import get_uploads, read_image
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
@@ -116,13 +118,52 @@ def list_messages(chat_id: int, user: dict = Depends(current_user)):
     with get_db() as db:
         owned_chat(db, chat_id, user)
         rows = db.execute(
-            "SELECT role, content, steps FROM messages WHERE chat_id = ? ORDER BY id", (chat_id,)
+            "SELECT role, content, steps, attachments FROM messages WHERE chat_id = ? ORDER BY id",
+            (chat_id,),
         ).fetchall()
-    return [{**r, "steps": json.loads(r["steps"] or "[]")} for r in rows]
+    return [
+        {
+            "role": r["role"],
+            "content": r["content"],
+            "steps": json.loads(r["steps"] or "[]"),
+            "attachments": [
+                {"id": f["id"], "name": f["name"], "kind": f["kind"]}
+                for f in get_uploads(user["id"], json.loads(r["attachments"] or "[]"))
+            ],
+        }
+        for r in rows
+    ]
 
 
 class NewMessage(BaseModel):
-    content: str = Field(min_length=1, max_length=20_000)
+    content: str = Field(default="", max_length=20_000)
+    attachments: list[str] = Field(default=[], max_length=5)  # upload ids
+
+    @model_validator(mode="after")
+    def not_empty(self):
+        if not self.content.strip() and not self.attachments:
+            raise ValueError("Write a message or attach a file.")
+        return self
+
+
+def to_model_message(user: dict, row, latest: bool) -> dict:
+    """A stored message in the shape Ollama wants: documents become text, images base64.
+
+    Images are only sent with the newest message: re-reading every earlier
+    image on each turn would be slow and crowd the context.
+    """
+    message = {"role": row["role"], "content": row["content"]}
+    images = []
+    for f in get_uploads(user["id"], json.loads(row["attachments"] or "[]")):
+        if f["kind"] == "document":
+            message["content"] += f"\n\n[Attached file: {f['name']}]\n{f['text']}"
+        elif latest:
+            images.append(base64.b64encode(read_image(f["id"])).decode())
+        else:
+            message["content"] += f"\n\n[Image shared earlier: {f['name']}]"
+    if images:
+        message["images"] = images
+    return message
 
 
 def sse(event: dict) -> str:
@@ -136,24 +177,37 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
     if llm.gate.is_full():
         raise HTTPException(status_code=503, detail="High usage right now. Try again in a minute.")
 
+    files = get_uploads(user["id"], body.attachments)
+    if len(files) != len(body.attachments):
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    if any(f["kind"] == "image" for f in files):
+        try:
+            can_see = await llm.supports_vision()
+        except Exception:
+            raise HTTPException(status_code=503, detail="The model is unreachable right now.")
+        if not can_see:
+            raise HTTPException(status_code=400, detail="This model can't read images yet.")
+
     with get_db() as db:
         chat = owned_chat(db, chat_id, user)
         db.execute(
-            "INSERT INTO messages (chat_id, role, content) VALUES (?, 'user', ?)",
-            (chat_id, body.content),
+            "INSERT INTO messages (chat_id, role, content, attachments) VALUES (?, 'user', ?, ?)",
+            (chat_id, body.content, json.dumps(body.attachments) if body.attachments else None),
         )
-        title = chat["title"] or body.content[:60]
+        title = chat["title"] or body.content[:60] or files[0]["name"]
         db.execute(
             "UPDATE chats SET title = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
             (title, chat_id),
         )
         recent = db.execute(
-            "SELECT role, content FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT ?",
+            "SELECT role, content, attachments FROM messages WHERE chat_id = ? "
+            "ORDER BY id DESC LIMIT ?",
             (chat_id, HISTORY_LIMIT),
         ).fetchall()
 
     history = [{"role": "system", "content": system_prompt(user)}]
-    history += [dict(r) for r in reversed(recent)]
+    for row in reversed(recent):  # oldest first; recent[0] is the message just sent
+        history.append(to_model_message(user, row, latest=row is recent[0]))
 
     async def events():
         reply, steps = "", []
