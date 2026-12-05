@@ -89,6 +89,17 @@ function setStepStatus(step, status) {
   step.querySelector(".step-icon").textContent = STEP_ICONS[status] ?? "";
 }
 
+// The action's arguments, one per line, so a file's content or an email body
+// reads the way it will be written (not as escaped JSON).
+function describeArgs(args) {
+  return Object.entries(args)
+    .map(([key, value]) => {
+      if (typeof value !== "string") return `${key}: ${JSON.stringify(value)}`;
+      return value.includes("\n") ? `${key}:\n${value}` : `${key}: ${value}`;
+    })
+    .join("\n");
+}
+
 // A card asking the user to approve one action; resolves the server's wait.
 function addApproval(stepList, event) {
   const card = document.createElement("div");
@@ -96,7 +107,7 @@ function addApproval(stepList, event) {
   const question = document.createElement("p");
   question.textContent = `Allow: ${event.label}?`;
   const details = document.createElement("pre");
-  details.textContent = JSON.stringify(event.args, null, 2);
+  details.textContent = describeArgs(event.args);
   const buttons = document.createElement("div");
   buttons.className = "approval-buttons";
 

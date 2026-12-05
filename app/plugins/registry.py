@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.config import settings
-from app.plugins import computer, connectors, github, google, notion, store, telegram
+from app.plugins import computer, connectors, device, github, google, notion, store, telegram
 from app.tools import memory, web
 from app.tools.base import Tool
 
@@ -25,14 +25,17 @@ class Plugin:
     default_on: bool = False
     # (provider, scopes) for plugins connected with OAuth.
     oauth: tuple[str, str] | None = None
-    # Plugins connected some other way (Telegram's bot link).
-    linked: bool = False
+    # Plugins connected some other way: given the user id, what the page needs
+    # to start it (Telegram: a bot link to open; My computer: a command to run).
+    link: Callable[[int], dict] | None = None
     configured: Callable[[], bool] = lambda: True
+    # A live status line for the card, once connected (e.g. "Bridge running").
+    detail: Callable[[dict], str] | None = None
     allowed: Callable[[dict], bool] = lambda user: True
 
     @property
     def needs_account(self) -> bool:
-        return self.oauth is not None or self.linked
+        return self.oauth is not None or self.link is not None
 
 
 def _gmail_allowed(user: dict) -> bool:
@@ -104,8 +107,19 @@ PLUGINS: dict[str, Plugin] = {
             name="Telegram",
             description="Lets Assistant message you on Telegram when you ask it to.",
             tools=telegram.TOOLS,
-            linked=True,
+            link=lambda user_id: {"connect_url": telegram.link_url(user_id)},
             configured=lambda: bool(settings.telegram_bot_token),
+        ),
+        Plugin(
+            id="device",
+            name="My computer",
+            description="Runs commands and reads files on your own Linux or Mac, through a small bridge you start.",
+            tools=device.TOOLS,
+            link=lambda user_id: {"pair_command": device.pair_command(user_id)},
+            detail=lambda user: (
+                "Bridge running" if device.is_online(user["id"])
+                else "Bridge not running: start it with python3 assistant-bridge.py"
+            ),
         ),
     ]
 }
@@ -128,17 +142,19 @@ def is_enabled(plugin: Plugin, saved: dict | None) -> bool:
 def describe(user: dict) -> list[dict]:
     """What the Plugins page shows."""
     saved = store.states(user["id"])
-    return [
-        {
+    cards = []
+    for p in PLUGINS.values():
+        state = status(p, user, saved.get(p.id))
+        cards.append({
             "id": p.id,
             "name": p.name,
             "description": p.description,
-            "status": status(p, user, saved.get(p.id)),
+            "status": state,
             "enabled": is_enabled(p, saved.get(p.id)),
             "needs_account": p.needs_account,
-        }
-        for p in PLUGINS.values()
-    ]
+            "detail": p.detail(user) if p.detail and state == "ready" else "",
+        })
+    return cards
 
 
 def tools_for(user: dict) -> dict[str, Tool]:

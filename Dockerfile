@@ -10,6 +10,7 @@ ENV PATH="/app/.venv/bin:$PATH"
 
 COPY app ./app
 COPY static ./static
+COPY bridge ./bridge
 
 # Listens on localhost only: Cloudflare Tunnel on the same machine is the one way in.
 CMD ["uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8100"]

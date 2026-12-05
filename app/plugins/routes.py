@@ -2,12 +2,15 @@
 
 import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import RedirectResponse, StreamingResponse
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.responses import PlainTextResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.auth import current_user
-from app.plugins import computer, connectors, oauth, store, telegram
+from app.config import settings
+from app.plugins import computer, connectors, device, oauth, store
 from app.plugins.registry import PLUGINS, describe, is_enabled, status
 
 router = APIRouter()
@@ -33,8 +36,8 @@ def toggle(plugin_id: str, body: Toggle, user: dict = Depends(current_user)):
     if body.enabled and current == "needs_connect":
         # Switching on an unconnected plugin means connecting it first; the
         # plugin turns on by itself once the account is linked.
-        if plugin.linked:
-            return {"connect_url": telegram.link_url(user["id"])}
+        if plugin.link:
+            return plugin.link(user["id"])
         return {"connect_url": f"/plugins/{plugin_id}/connect"}
     store.set_enabled(user["id"], plugin_id, body.enabled)
     return {"enabled": body.enabled}
@@ -96,9 +99,9 @@ async def add_connector(body: NewConnector, user: dict = Depends(current_user)):
     try:
         return await connectors.add(user["id"], body.name.strip(), body.url.strip(), body.token or None)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     except Exception:
-        raise HTTPException(status_code=400, detail="Couldn't reach an MCP server at that URL.")
+        raise HTTPException(status_code=400, detail="Couldn't reach an MCP server at that URL.") from None
 
 
 @router.put("/api/connectors/{connector_id}")
@@ -159,4 +162,55 @@ async def computer_input(request: Request, user: dict = Depends(computer_user)):
 @router.delete("/api/computer")
 async def computer_wipe(user: dict = Depends(computer_user)):
     await computer.wipe(user)
+    return {"ok": True}
+
+
+# ---------- My computer: the bridge's side ----------
+
+BRIDGE_SCRIPT = Path(__file__).resolve().parents[2] / "bridge" / "assistant-bridge.py"
+
+
+@router.get("/bridge.py")
+def bridge_script():
+    """The bridge program, with this server's address filled in."""
+    script = BRIDGE_SCRIPT.read_text().replace("{{SERVER}}", settings.base_url)
+    return PlainTextResponse(script, media_type="text/x-python")
+
+
+class Pairing(BaseModel):
+    code: str = Field(max_length=40)
+    name: str = Field(default="", max_length=60)
+
+
+@router.post("/api/bridge/pair")
+def bridge_pair(body: Pairing):
+    token = device.pair(body.code, body.name or "computer")
+    if token is None:
+        raise HTTPException(status_code=400, detail="That code is wrong or expired. Get a new one on the Plugins page.")
+    return {"token": token}
+
+
+def bridge_owner(authorization: str = Header(default="")) -> int:
+    """The user whose device token this request carries."""
+    user_id = device.device_owner(authorization.removeprefix("Bearer ").strip())
+    if user_id is None:
+        raise HTTPException(status_code=401, detail="This computer isn't paired any more.")
+    return user_id
+
+
+@router.get("/api/bridge/jobs")
+async def bridge_next_job(user_id: int = Depends(bridge_owner)):
+    return {"job": await device.next_job(user_id)}
+
+
+class JobResult(BaseModel):
+    output: str = Field(default="", max_length=100_000)
+    exit_code: int | None = None
+    error: str | None = Field(default=None, max_length=2000)
+
+
+@router.post("/api/bridge/jobs/{job_id}")
+def bridge_job_done(job_id: str, body: JobResult, user_id: int = Depends(bridge_owner)):
+    if not device.finish_job(user_id, job_id, body.model_dump()):
+        raise HTTPException(status_code=404, detail="No such job (it may have timed out).")
     return {"ok": True}

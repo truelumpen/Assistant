@@ -47,6 +47,13 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
   - each computer obeys only **its own token**, so computers can't command each other;
   - idle computers stop after 15 minutes; logins persist in a per-user volume
     until the user presses Reset.
+- **My computer.** A one-file bridge (`bridge/assistant-bridge.py`, standard
+  library only) lets the assistant list, read and write files and run commands
+  on the user's own Linux or Mac. It pairs with a one-time code and then only
+  connects *out*, long-polling the server over HTTPS, so nothing on the user's
+  machine is exposed. Only a hash of its token is stored, Disconnect revokes it
+  at once, writes and commands need approval, and `--ask` adds a second,
+  local yes/no in the terminal.
 - **Safe web reading.** `open_page` refuses localhost and private-network
   addresses, including through redirects, so the server can't be turned
   against its own network.
@@ -68,7 +75,8 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
 - [x] Plugins page: Calendar, Gmail, GitHub, Notion, Telegram, custom MCP connectors
 - [x] Night page: a Cloudflare Worker game while the server sleeps (`night/`)
 - [ ] Phase 5: reminders
-- [ ] Phase 6: desktop bridge to your own computer, Telegram / Slack / Discord
+- [x] Bridge to your own computer: files and commands (Linux, macOS)
+- [ ] Bridge: screen control, with the chat pinned beside it
 
 ## Run it locally
 

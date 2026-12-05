@@ -106,6 +106,24 @@
     </footer>
   </dialog>
 
+  <!-- Pairing "My computer": the one command to run there. -->
+  <dialog class="panel pair" id="pair">
+    <header class="settings-head">
+      <h2>Connect your computer</h2>
+      <button class="icon-btn" id="close-pair" aria-label="Close">✕</button>
+    </header>
+    <p class="muted small">In a terminal on your Linux or Mac computer, run:</p>
+    <div class="pair-command">
+      <code id="pair-command"></code>
+      <button class="pill" id="copy-pair">Copy</button>
+    </div>
+    <p class="muted small">It downloads one small Python file, with nothing to install
+      (<a href="/bridge.py" target="_blank">read it first</a>), and pairs with this
+      code, valid for 10 minutes. Leave it running while you want Assistant to reach
+      your computer; Ctrl+C stops it. Add <code>--ask</code> to approve each command there too.</p>
+    <p class="pair-wait" id="pair-wait">Waiting for your computer…</p>
+  </dialog>
+
   <dialog class="panel plugins" id="plugins">
     <header class="settings-head">
       <h2>Plugins</h2>

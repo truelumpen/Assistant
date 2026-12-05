@@ -198,7 +198,7 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
         try:
             can_see = await llm.supports_vision()
         except Exception:
-            raise HTTPException(status_code=503, detail="The model is unreachable right now.")
+            raise HTTPException(status_code=503, detail="The model is unreachable right now.") from None
         if not can_see:
             raise HTTPException(status_code=400, detail="This model can't read images yet.")
 

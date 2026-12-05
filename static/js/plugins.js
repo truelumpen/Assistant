@@ -13,6 +13,8 @@ const ICONS = {
   github: '<circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10c0 4-6 3-10.5 6.5"/>',
   notion: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/>',
   telegram: '<path d="M21 4 3 11l6 2 2 6 3-4 5 4z"/><path d="m9 13 8-6"/>',
+  computer: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M7 8h4M7 11h7"/><path d="M8 20h8M12 16v4"/>',
+  device: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 8l3 2.5L8 13M13 13h3"/><path d="M6 20h12"/>',
   default: '<path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/>',
 };
 
@@ -59,6 +61,12 @@ function card(plugin) {
   description.className = "muted small";
   description.textContent = plugin.description;
   text.append(name, description);
+  if (plugin.detail) {
+    const detail = document.createElement("span");
+    detail.className = "plugin-note small";
+    detail.textContent = plugin.detail;
+    text.append(detail);
+  }
   if (STATUS_NOTES[plugin.status]) {
     const note = document.createElement("span");
     note.className = "plugin-note small";
@@ -107,9 +115,10 @@ function toggle(plugin) {
       });
       const result = await resp.json();
       document.dispatchEvent(new Event("plugins-changed"));
-      if (result.connect_url) {
+      if (result.connect_url || result.pair_command) {
         input.checked = false; // it turns on once the account is linked
-        startConnect(plugin, result.connect_url);
+        if (result.pair_command) showPairing(plugin, result.pair_command);
+        else startConnect(plugin, result.connect_url);
       }
     },
   });
@@ -123,18 +132,41 @@ function startConnect(plugin, url) {
   // Telegram: the link opens the bot; we wait for the user to press Start there.
   window.open(url, "_blank", "noopener");
   toast("Press Start in Telegram to finish connecting…");
-  const deadline = Date.now() + 120_000;
+  waitUntilReady(plugin, 120_000);
+}
+
+// Checks every few seconds whether the plugin got connected elsewhere
+// (in Telegram, or a terminal), up to `ms`. Calls `onReady` when it did.
+function waitUntilReady(plugin, ms, onReady = () => {}) {
+  const deadline = Date.now() + ms;
   const timer = setInterval(async () => {
     const plugins = await load();
     const now = plugins.find((p) => p.id === plugin.id);
     if (now?.status === "ready") {
       clearInterval(timer);
       toast(`${plugin.name} connected ✓`);
+      onReady();
     } else if (Date.now() > deadline) {
       clearInterval(timer);
     }
   }, 3000);
+  return timer;
 }
+
+// My computer: show the command to run there, and close once the bridge pairs.
+function showPairing(plugin, command) {
+  els.pairCommand.textContent = command;
+  els.pair.showModal();
+  const timer = waitUntilReady(plugin, 600_000, () => els.pair.close());
+  els.pair.addEventListener("close", () => clearInterval(timer), { once: true });
+}
+
+els.copyPair.onclick = async () => {
+  await navigator.clipboard.writeText(els.pairCommand.textContent);
+  els.copyPair.textContent = "Copied";
+  setTimeout(() => (els.copyPair.textContent = "Copy"), 1500);
+};
+els.closePair.onclick = () => els.pair.close();
 
 // ---------- Custom connectors ----------
 

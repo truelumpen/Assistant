@@ -271,7 +271,7 @@ async def view():
         seen = -1
         while True:
             async with browser.changed:
-                await browser.changed.wait_for(lambda: browser.frame and browser.version != seen)
+                await browser.changed.wait_for(lambda seen=seen: browser.frame and browser.version != seen)
                 seen = browser.version
             payload = {"url": browser.page.url, "frame": base64.b64encode(browser.frame).decode()}
             yield f"data: {json.dumps(payload)}\n\n"

@@ -67,7 +67,7 @@ async def upload(file: UploadFile, user: dict = Depends(current_user)):
         try:
             text = await asyncio.to_thread(extract_text, name, data)
         except Exception:
-            raise HTTPException(status_code=422, detail=f"Couldn't read {name}.")
+            raise HTTPException(status_code=422, detail=f"Couldn't read {name}.") from None
         if text is None:
             raise HTTPException(
                 status_code=415, detail="Supported: images, PDF, Word (.docx) and text files."
