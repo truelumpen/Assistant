@@ -1,0 +1,304 @@
+"""Runs inside a user's cloud computer: drives its Chromium and runs shell commands.
+
+Only the computer manager talks to this. Every request must carry this
+computer's own token, so the other computers on the network can't.
+
+The agent browses by structure, not by pixels: `snapshot` numbers every
+visible button, link and field ([1], [2], ...), and actions refer to those
+numbers. A small model handles that far more reliably than screen coordinates.
+"""
+
+import asyncio
+import base64
+import json
+import os
+import secrets
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from playwright.async_api import async_playwright
+from pydantic import BaseModel
+
+TOKEN = os.environ["COMPUTER_TOKEN"]
+PROXY = os.environ.get("PROXY_URL")  # every request leaves through the egress proxy
+PROFILE = "/home/sandbox/.browser-profile"  # logins and cookies survive a restart
+VIEWPORT = {"width": 1280, "height": 800}
+TEXT_CHARS = 3_000
+SHELL_CHARS = 8_000
+
+# Marks every visible, interactive element with a number and describes it in one line.
+SNAPSHOT_JS = """() => {
+  const selector = 'a[href], button, input:not([type=hidden]), textarea, select, summary,' +
+    '[role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [contenteditable=true]';
+  // Element n is kept at window.__agentRefs[n]. A list, not marker attributes,
+  // because pages that re-render (search suggestions, React) wipe attributes.
+  const refs = window.__agentRefs = [null];
+  const lines = [];
+  let n = 0;
+  for (const el of document.querySelectorAll(selector)) {
+    const box = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    if (box.width < 2 || box.height < 2 || style.visibility === 'hidden' || style.display === 'none') continue;
+    const tag = el.tagName.toLowerCase();
+    const image = el.querySelector('img[alt], svg title');
+    const label = (el.getAttribute('aria-label') || el.innerText || el.placeholder || el.title ||
+      el.name || image?.getAttribute('alt') || image?.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 80);
+    const isField = ['input', 'textarea', 'select'].includes(tag);
+    if (!label && !isField) continue;  // an unlabeled icon tells the model nothing
+    refs.push(el);
+    n = refs.length - 1;
+    const kind = el.type && tag === 'input' ? `[${el.type}]` : '';
+    const value = (tag === 'input' || tag === 'textarea') && el.value && el.type !== 'password'
+      ? ` = "${el.value.slice(0, 40)}"` : '';
+    const options = tag === 'select' ? ` options: ${[...el.options].map(o => o.text).slice(0, 10).join(' | ')}` : '';
+    lines.push(`[${n}] ${tag}${kind} "${label}"${value}${options}`);
+    if (n >= 150) break;
+  }
+  return lines.join('\\n');
+}"""
+
+
+class Browser:
+    """One Chromium tab, shared by the agent and the user's live view."""
+
+    def __init__(self):
+        self.frame: bytes | None = None  # newest screencast frame (JPEG)
+        self.version = 0
+        self.changed = asyncio.Condition()
+
+    async def start(self):
+        self.playwright = await async_playwright().start()
+        self.context = await self.playwright.chromium.launch_persistent_context(
+            PROFILE,
+            headless=True,
+            viewport=VIEWPORT,
+            proxy={"server": PROXY} if PROXY else None,
+        )
+        self.page = self.context.pages[0] if self.context.pages else await self.context.new_page()
+        # Links that open a new tab open in this one instead: there's only one view.
+        self.context.on("page", self._adopt_popup)
+        await self._start_screencast()
+
+    async def _adopt_popup(self, popup):
+        await popup.wait_for_load_state()
+        url = popup.url
+        await popup.close()
+        await self.page.goto(url)
+
+    async def _start_screencast(self):
+        """Chromium pushes a JPEG whenever the page changes; we keep the newest."""
+        self.cdp = await self.context.new_cdp_session(self.page)
+        self.cdp.on("Page.screencastFrame", self._on_frame)
+        await self.cdp.send(
+            "Page.startScreencast",
+            {"format": "jpeg", "quality": 60, "maxWidth": VIEWPORT["width"], "maxHeight": VIEWPORT["height"]},
+        )
+
+    async def _on_frame(self, event):
+        await self.cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]})
+        self.frame = base64.b64decode(event["data"])
+        async with self.changed:
+            self.version += 1
+            self.changed.notify_all()
+
+    async def snapshot(self) -> str:
+        await self.page.wait_for_load_state("domcontentloaded")
+        elements = await self.page.evaluate(SNAPSHOT_JS)
+        text = (await self.page.inner_text("body"))[:TEXT_CHARS]
+        return (
+            f"URL: {self.page.url}\nTitle: {await self.page.title()}\n\n"
+            f"Page text (start):\n{text}\n\nInteractive elements:\n{elements or '(none)'}"
+        )
+
+    async def element(self, ref: int):
+        """The element numbered `ref` in the latest snapshot."""
+        handle = await self.page.evaluate_handle("n => (window.__agentRefs || [])[n] || null", ref)
+        element = handle.as_element()
+        if element is None or not await element.evaluate("el => el.isConnected"):
+            raise LookupError(f"[{ref}] isn't on the page any more. Call browser_read for fresh numbers.")
+        return element
+
+    async def settle(self):
+        """Gives a click or submit a moment to load whatever it triggers."""
+        try:
+            await self.page.wait_for_load_state("networkidle", timeout=5000)
+        except Exception:
+            pass  # pages that never go quiet (chat widgets, ads) are fine as they are
+
+
+browser = Browser()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await browser.start()
+    yield
+    await browser.context.close()
+    await browser.playwright.stop()
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.middleware("http")
+async def require_token(request: Request, call_next):
+    if not secrets.compare_digest(request.headers.get("X-Computer-Token", ""), TOKEN):
+        return JSONResponse({"detail": "Wrong token"}, status_code=403)
+    return await call_next(request)
+
+
+@app.get("/health")
+def health():
+    return {"ok": True}
+
+
+# ---------- What the agent uses ----------
+
+
+class Open(BaseModel):
+    url: str
+
+
+class Ref(BaseModel):
+    ref: int
+
+
+class Type(BaseModel):
+    ref: int
+    text: str
+    submit: bool = False
+
+
+class Select(BaseModel):
+    ref: int
+    option: str
+
+
+class Scroll(BaseModel):
+    direction: str = "down"
+
+
+async def act(action) -> dict:
+    """Runs one browser action, then reports the page as it looks afterwards."""
+    try:
+        await action()
+        await browser.settle()
+        return {"ok": True, "text": await browser.snapshot()}
+    except Exception as exc:
+        # Playwright errors carry a long call log; the first line is what matters.
+        return {"ok": False, "text": f"Error: {str(exc).splitlines()[0]}"}
+
+
+@app.post("/browser/open")
+async def open_url(body: Open):
+    url = body.url if "://" in body.url else f"https://{body.url}"
+    return await act(lambda: browser.page.goto(url, timeout=30000))
+
+
+@app.get("/browser/snapshot")
+async def snapshot():
+    return {"ok": True, "text": await browser.snapshot()}
+
+
+@app.post("/browser/click")
+async def click(body: Ref):
+    return await act(lambda: click_ref(body.ref))
+
+
+async def click_ref(ref: int):
+    await (await browser.element(ref)).click(timeout=10000)
+
+
+@app.post("/browser/type")
+async def type_text(body: Type):
+    async def run():
+        field = await browser.element(body.ref)
+        await field.fill(body.text, timeout=10000)
+        if body.submit:
+            await field.press("Enter")
+    return await act(run)
+
+
+@app.post("/browser/select")
+async def select(body: Select):
+    async def run():
+        await (await browser.element(body.ref)).select_option(label=body.option, timeout=10000)
+    return await act(run)
+
+
+@app.post("/browser/scroll")
+async def scroll(body: Scroll):
+    distance = -600 if body.direction == "up" else 600
+    return await act(lambda: browser.page.mouse.wheel(0, distance))
+
+
+@app.post("/browser/back")
+async def back():
+    return await act(lambda: browser.page.go_back())
+
+
+class Command(BaseModel):
+    command: str
+    timeout: int = 60
+
+
+@app.post("/shell")
+async def shell(body: Command):
+    proc = await asyncio.create_subprocess_exec(
+        "bash", "-lc", body.command,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, cwd="/home/sandbox",
+    )
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=min(body.timeout, 300))
+    except TimeoutError:
+        proc.kill()
+        return {"exit_code": None, "output": f"Stopped after {body.timeout}s without finishing."}
+    text = out.decode("utf-8", errors="replace")
+    if len(text) > SHELL_CHARS:
+        text = text[:SHELL_CHARS // 2] + "\n[... output cut ...]\n" + text[-SHELL_CHARS // 2:]
+    return {"exit_code": proc.returncode, "output": text}
+
+
+# ---------- What the user's live view uses ----------
+
+
+@app.get("/view")
+async def view():
+    """Server-Sent Events: a JSON {url, frame} each time the screen changes."""
+
+    async def frames():
+        seen = -1
+        while True:
+            async with browser.changed:
+                await browser.changed.wait_for(lambda: browser.frame and browser.version != seen)
+                seen = browser.version
+            payload = {"url": browser.page.url, "frame": base64.b64encode(browser.frame).decode()}
+            yield f"data: {json.dumps(payload)}\n\n"
+
+    return StreamingResponse(frames(), media_type="text/event-stream")
+
+
+class Input(BaseModel):
+    kind: str  # "click", "scroll", "key" or "text"
+    x: float = 0  # 0..1, a fraction of the width, so any screen size maps correctly
+    y: float = 0
+    dy: float = 0
+    key: str = ""
+    text: str = ""
+
+
+@app.post("/input")
+async def user_input(body: Input):
+    """The user taking over: their clicks and keys go to the same tab the agent uses."""
+    mouse, keyboard = browser.page.mouse, browser.page.keyboard
+    if body.kind == "click":
+        await mouse.click(body.x * VIEWPORT["width"], body.y * VIEWPORT["height"])
+    elif body.kind == "scroll":
+        await mouse.move(body.x * VIEWPORT["width"], body.y * VIEWPORT["height"])
+        await mouse.wheel(0, body.dy)
+    elif body.kind == "key":
+        await keyboard.press(body.key)
+    elif body.kind == "text":
+        await keyboard.type(body.text)
+    return {"ok": True}

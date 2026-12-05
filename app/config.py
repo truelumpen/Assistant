@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     # Comma-separated emails; must match that list.
     gmail_test_users: str = ""
 
+    # The computer manager (sandbox/manager) and the token that proves we're the app.
+    computer_manager_url: str = ""
+    manager_token: str = ""
+
     # Shown on the Privacy and Terms pages as the way to reach the owner.
     contact_email: str = ""
 

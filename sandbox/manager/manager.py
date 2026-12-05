@@ -1,0 +1,191 @@
+"""The computer manager: the only part of Assistant allowed to control Docker.
+
+It does three things, for the app only (a shared token proves it's the app):
+- starts a user's computer on demand, always from one fixed image with hard limits;
+- relays the app's requests to that computer, which sits on an internal network;
+- stops computers that have been idle a while, and the oldest if too many run.
+
+Keeping Docker access here, behind this small API, means that even a
+compromised app can only ask for "user N's computer", never for arbitrary
+containers, mounts or privileges.
+"""
+
+import asyncio
+import hashlib
+import hmac
+import os
+import secrets
+import time
+from contextlib import asynccontextmanager
+
+import docker
+import httpx
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import Response, StreamingResponse
+
+TOKEN = os.environ["MANAGER_TOKEN"]
+IMAGE = os.environ.get("COMPUTER_IMAGE", "assistant-computer")
+NETWORK = os.environ["COMPUTER_NETWORK"]  # the internal network the computers live on
+PROXY_URL = os.environ["PROXY_URL"]
+MAX_RUNNING = int(os.environ.get("MAX_COMPUTERS", "4"))
+IDLE_SECONDS = int(os.environ.get("IDLE_SECONDS", "900"))
+
+LABEL = "assistant.computer"
+client = docker.from_env()
+last_used: dict[int, float] = {}
+start_lock = asyncio.Lock()  # one start at a time, so the MAX_RUNNING check holds
+
+
+def name(user_id: int) -> str:
+    return f"assistant-computer-{user_id}"
+
+
+def volume(user_id: int) -> str:
+    return f"assistant-computer-home-{user_id}"
+
+
+def computer_token(user_id: int) -> str:
+    """Each computer only obeys its own token. Computers share a network, so
+    without this one user's computer could send commands to another's.
+    Derived from our secret, so it survives a manager restart with no state."""
+    return hmac.new(TOKEN.encode(), f"computer-{user_id}".encode(), hashlib.sha256).hexdigest()
+
+
+def running() -> list:
+    return client.containers.list(filters={"label": LABEL, "status": "running"})
+
+
+def launch(user_id: int) -> None:
+    """Starts the user's computer. Every limit lives here, in one place."""
+    try:
+        client.containers.get(name(user_id)).remove(force=True)  # a stopped leftover
+    except docker.errors.NotFound:
+        pass
+    client.containers.run(
+        IMAGE,
+        name=name(user_id),
+        detach=True,
+        labels={LABEL: str(user_id)},
+        network=NETWORK,                    # internal: its only way out is the proxy
+        environment={
+            "COMPUTER_TOKEN": computer_token(user_id),
+            "PROXY_URL": PROXY_URL,
+            "HTTP_PROXY": PROXY_URL, "HTTPS_PROXY": PROXY_URL,
+            "http_proxy": PROXY_URL, "https_proxy": PROXY_URL,
+        },
+        volumes={volume(user_id): {"bind": "/home/sandbox", "mode": "rw"}},
+        user="sandbox",
+        read_only=True,                     # the system files can't be changed...
+        tmpfs={"/tmp": "size=256m"},        # ...only /tmp and the user's home
+        shm_size="512m",                    # Chromium needs shared memory
+        mem_limit="1g",
+        nano_cpus=1_000_000_000,            # one CPU
+        pids_limit=512,                     # no fork bombs
+        cap_drop=["ALL"],
+        security_opt=["no-new-privileges"],
+    )
+
+
+async def wait_until_up(user_id: int) -> None:
+    async with httpx.AsyncClient(timeout=2) as http:
+        for _ in range(60):
+            try:
+                health = await http.get(
+                    f"http://{name(user_id)}:8000/health", headers={"X-Computer-Token": computer_token(user_id)}
+                )
+                if health.status_code == 200:
+                    return
+            except httpx.HTTPError:
+                pass
+            await asyncio.sleep(0.5)
+    raise HTTPException(status_code=503, detail="The computer didn't start in time.")
+
+
+async def ensure(user_id: int) -> None:
+    """Makes sure the user's computer is running, making room if needed."""
+    last_used[user_id] = time.time()
+    async with start_lock:
+        if any(c.name == name(user_id) for c in running()):
+            return
+        others = running()
+        if len(others) >= MAX_RUNNING:
+            # Stop whichever computer has gone unused the longest.
+            oldest = min(others, key=lambda c: last_used.get(int(c.labels[LABEL]), 0))
+            await asyncio.to_thread(oldest.stop, timeout=5)
+        await asyncio.to_thread(launch, user_id)
+    await wait_until_up(user_id)
+
+
+async def reap_idle() -> None:
+    while True:
+        await asyncio.sleep(60)
+        for c in await asyncio.to_thread(running):
+            if time.time() - last_used.get(int(c.labels[LABEL]), 0) > IDLE_SECONDS:
+                await asyncio.to_thread(c.stop, timeout=5)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    reaper = asyncio.create_task(reap_idle())
+    yield
+    reaper.cancel()
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+def check_token(x_manager_token: str = Header()):
+    if not secrets.compare_digest(x_manager_token, TOKEN):
+        raise HTTPException(status_code=403, detail="Wrong token")
+
+
+@app.get("/health")
+def health():
+    return {"ok": True, "running": len(running())}
+
+
+@app.api_route("/computers/{user_id}/{path:path}", methods=["GET", "POST"], dependencies=[Depends(check_token)])
+async def relay(user_id: int, path: str, request: Request):
+    """Starts the computer if needed, then forwards the request to it, streaming the answer."""
+    await ensure(user_id)
+    http = httpx.AsyncClient(timeout=httpx.Timeout(10, read=None))
+    upstream = await http.send(
+        http.build_request(
+            request.method,
+            f"http://{name(user_id)}:8000/{path}",
+            content=await request.body(),
+            headers={
+                "content-type": request.headers.get("content-type", "application/json"),
+                "X-Computer-Token": computer_token(user_id),
+            },
+        ),
+        stream=True,
+    )
+
+    async def body():
+        try:
+            async for chunk in upstream.aiter_raw():
+                last_used[user_id] = time.time()  # a watched live view counts as use
+                yield chunk
+        finally:
+            await upstream.aclose()
+            await http.aclose()
+
+    return StreamingResponse(
+        body(), status_code=upstream.status_code, media_type=upstream.headers.get("content-type")
+    )
+
+
+@app.delete("/computers/{user_id}", dependencies=[Depends(check_token)])
+async def wipe(user_id: int):
+    """Deletes the computer and its saved home folder: logins, cookies, files."""
+    try:
+        await asyncio.to_thread(client.containers.get(name(user_id)).remove, force=True)
+    except docker.errors.NotFound:
+        pass
+    try:
+        await asyncio.to_thread(client.volumes.get(volume(user_id)).remove, force=True)
+    except docker.errors.NotFound:
+        pass
+    last_used.pop(user_id, None)
+    return Response(status_code=204)

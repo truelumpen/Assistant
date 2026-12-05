@@ -48,8 +48,9 @@ def alice(client):
 class FakeModel:
     """Stands in for Ollama. Plays one scripted round per call to the model.
 
-    A round is a list of strings (text pieces) and dicts (tool calls). With no
-    script it answers "Hello there!" in three pieces.
+    A round is a list of strings (text pieces), dicts (tool calls) and
+    exceptions (raised at that point). With no script it answers "Hello there!"
+    in three pieces.
     """
 
     def __init__(self):
@@ -61,6 +62,8 @@ class FakeModel:
         self.seen.append([dict(m) for m in messages])
         self.tool_names.append([t["function"]["name"] for t in tools])
         for item in self.rounds.pop(0) if self.rounds else ["Hello", " there", "!"]:
+            if isinstance(item, Exception):
+                raise item
             if isinstance(item, str):
                 yield "text", item
             else:

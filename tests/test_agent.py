@@ -43,7 +43,7 @@ def test_tool_result_goes_back_to_the_model(client, alice, fake_model):
 
     events = read_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "I like green tea"}))
 
-    assert {"type": "tool_start", "label": "Saving to memory"} in events
+    assert {"type": "tool_start", "label": "Saving to memory", "computer": False} in events
     assert {"type": "tool_end", "status": "done"} in events
     second_call = fake_model.seen[1]
     assert second_call[-1] == {"role": "tool", "tool_name": "remember", "content": "Saved."}
@@ -166,3 +166,28 @@ def test_redirect_to_a_local_address_is_blocked(monkeypatch):
     # A literal public IP: no DNS lookup needed.
     result = asyncio.run(open_page({}, "http://1.1.1.1/"))
     assert result == "Error: that address is not on the public internet."
+
+
+def test_garbled_tool_call_is_retried_once(client, alice, fake_model):
+    from app.llm import ModelOutputError
+
+    fake_model.rounds = [[ModelOutputError("XML syntax error")], ["Fine now"]]
+    chat = client.post("/api/chats").json()
+    events = read_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Hi"}))
+    assert "".join(e["text"] for e in events if e["type"] == "token") == "Fine now"
+
+
+def test_garbled_output_twice_gives_a_clear_error(client, alice, fake_model):
+    from app.llm import ModelOutputError
+
+    fake_model.rounds = [[ModelOutputError("bad")], [ModelOutputError("bad")]]
+    chat = client.post("/api/chats").json()
+    events = read_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Hi"}))
+    assert events[-1] == {"type": "error", "message": "The model got muddled. Please try again."}
+
+
+def test_text_from_separate_rounds_gets_a_paragraph_break(client, alice, fake_model):
+    fake_model.rounds = [["Let me check.", {"name": "launch_rocket", "arguments": {}}], ["Done."]]
+    chat = client.post("/api/chats").json()
+    events = read_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Hi"}))
+    assert "".join(e["text"] for e in events if e["type"] == "token") == "Let me check.\n\nDone."

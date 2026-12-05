@@ -14,6 +14,8 @@ class Tool:
     # Risky tools act on the world (send, delete, run). In "ask first" mode the
     # user must approve each call before it runs.
     risky: bool = False
+    # Tools that act in the user's cloud computer browser: the chat opens the live view.
+    shows_computer: bool = False
 
     def schema(self) -> dict:
         """The format Ollama expects in the `tools` list."""

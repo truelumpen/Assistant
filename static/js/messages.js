@@ -136,7 +136,7 @@ export function showWaiting(reply) {
 }
 
 // Reads Server-Sent Events off the response and paints the reply as it grows.
-export async function readStream(resp, { msg, stepList, bubble }, { onTitle, onBrowser } = {}) {
+export async function readStream(resp, { msg, stepList, bubble }, { onTitle, onComputer } = {}) {
   const reader = resp.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -166,7 +166,7 @@ export async function readStream(resp, { msg, stepList, bubble }, { onTitle, onB
       } else if (event.type === "tool_start") {
         setThinking(msg, false);
         step = addStep(stepList, event.label);
-        if (event.browser) onBrowser?.();
+        if (event.computer) onComputer?.();
       } else if (event.type === "approval") {
         setStepStatus(step, "waiting");
         addApproval(stepList, event);

@@ -55,6 +55,11 @@ async def supports_vision() -> bool:
     return "vision" in _capabilities
 
 
+class ModelOutputError(RuntimeError):
+    """Ollama couldn't parse what the model wrote (usually a malformed tool call).
+    The model is fine; asking again normally works."""
+
+
 async def stream_chat(messages: list[dict], tools: list[dict]) -> AsyncIterator[tuple[str, object]]:
     """Yields ("text", str) as the reply is generated, and ("tool_call", dict) when
     the model asks to use a tool. Ollama sends each tool call whole, in one chunk."""
@@ -77,7 +82,7 @@ async def stream_chat(messages: list[dict], tools: list[dict]) -> AsyncIterator[
                     continue
                 chunk = json.loads(line)
                 if "error" in chunk:
-                    raise RuntimeError(chunk["error"])
+                    raise ModelOutputError(chunk["error"])
                 message = chunk.get("message", {})
                 if text := message.get("content"):
                     yield "text", text

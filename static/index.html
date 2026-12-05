@@ -11,6 +11,10 @@
     <aside class="sidebar" id="sidebar">
       <button class="new-chat" id="new-chat">+ New chat</button>
       <nav class="chat-list" id="chat-list"></nav>
+      <button class="nav-btn" id="open-computer" hidden>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+        Computer
+      </button>
       <button class="nav-btn" id="open-plugins">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/></svg>
         Plugins
@@ -58,6 +62,20 @@
         </div>
       </form>
     </main>
+
+    <!-- The cloud computer's screen, beside the chat while the assistant works in it. -->
+    <section class="computer" id="computer" hidden>
+      <header class="computer-bar">
+        <span class="computer-url" id="computer-url"></span>
+        <button class="pill" id="take-over" aria-pressed="false">Take over</button>
+        <button class="pill subtle" id="reset-computer" title="Delete its logins, cookies and files">Reset</button>
+        <button class="icon-btn" id="close-computer" aria-label="Close the computer view">✕</button>
+      </header>
+      <div class="screen" id="screen" tabindex="0">
+        <img id="screen-image" alt="The assistant's browser" hidden>
+        <p class="screen-hint" id="screen-hint">Starting the computer…</p>
+      </div>
+    </section>
   </div>
 
   <dialog class="settings" id="settings">

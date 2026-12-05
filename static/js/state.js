@@ -16,6 +16,9 @@ export const els = {
   plugins: $("plugins"), openPlugins: $("open-plugins"), closePlugins: $("close-plugins"),
   pluginGrid: $("plugin-grid"), connectorList: $("connector-list"),
   connectorForm: $("connector-form"), connectorError: $("connector-error"), toast: $("toast"),
+  computer: $("computer"), openComputer: $("open-computer"), closeComputer: $("close-computer"),
+  computerUrl: $("computer-url"), takeOver: $("take-over"), resetComputer: $("reset-computer"),
+  screen: $("screen"), screenImage: $("screen-image"), screenHint: $("screen-hint"),
 };
 
 export const state = {

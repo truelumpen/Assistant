@@ -34,6 +34,19 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
   encrypted at rest with Fernet and never reach the model. Any MCP server can be
   added by URL as a **custom connector**; its tools always need approval
   (`app/plugins/`).
+- **Cloud computer.** Each user can switch on a private Chromium and shell in
+  its own container, and watch it work live beside the chat, or take over with
+  their own mouse and keyboard. The model browses by structure: every button,
+  link and field on the page gets a number, and it clicks `[12]` rather than
+  guessing pixels, which a 9B model does far more reliably. Isolation, in layers:
+  - only the **computer manager** (`sandbox/manager/`) can touch Docker, and it
+    only ever starts one fixed image, for "user N", with fixed limits
+    (1 CPU, 1 GB, no capabilities, read-only system, no privilege escalation);
+  - computers sit on an **internal network**; their only way out is a **proxy**
+    that refuses private and local addresses (`sandbox/proxy/squid.conf`);
+  - each computer obeys only **its own token**, so computers can't command each other;
+  - idle computers stop after 15 minutes; logins persist in a per-user volume
+    until the user presses Reset.
 - **Safe web reading.** `open_page` refuses localhost and private-network
   addresses, including through redirects, so the server can't be turned
   against its own network.
@@ -51,7 +64,7 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
 - [x] Phase 1: Google login, streaming chat, chat history, load limits, mobile layout
 - [x] Phase 2: tool use with an approval toggle, web search, long-term memory
 - [x] Phase 3: file and image uploads, voice input
-- [ ] Phase 4: a sandboxed terminal and browser for each user, with a live view
+- [x] Phase 4: a sandboxed terminal and browser for each user, with a live view
 - [x] Plugins page: Calendar, Gmail, GitHub, Notion, Telegram, custom MCP connectors
 - [ ] Phase 5: reminders
 - [ ] Phase 6: desktop bridge to your own computer, Telegram / Slack / Discord
@@ -64,6 +77,8 @@ Needs [uv](https://docs.astral.sh/uv/), Docker and a running Ollama.
 cp .env.example .env        # then fill in the secrets and the Google keys
 ollama pull qwen3.5:9b
 docker compose up -d searxng
+docker compose --profile build build computer-image   # only for the cloud computer
+docker compose up -d computer-manager egress-proxy
 uv run uvicorn app.main:app --reload
 ```
 
@@ -81,8 +96,7 @@ uv run pytest
 On the server (Docker, Ollama on the host, Cloudflare Tunnel):
 
 ```bash
-git pull
-docker compose up -d --build
+./deploy.sh
 ```
 
 The app listens on `localhost:8100`. Point the tunnel at it:

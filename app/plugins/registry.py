@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.config import settings
-from app.plugins import connectors, github, google, notion, store, telegram
+from app.plugins import computer, connectors, github, google, notion, store, telegram
 from app.tools import memory, web
 from app.tools.base import Tool
 
@@ -56,6 +56,13 @@ PLUGINS: dict[str, Plugin] = {
             description="Remembers what you tell it about yourself, across chats.",
             tools=memory.TOOLS,
             default_on=True,
+        ),
+        Plugin(
+            id="computer",
+            name="Cloud computer",
+            description="A private browser and terminal it uses for you. Watch it live, or take over.",
+            tools=computer.TOOLS,
+            configured=lambda: bool(settings.computer_manager_url),
         ),
         Plugin(
             id="google_calendar",

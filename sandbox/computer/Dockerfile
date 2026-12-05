@@ -1,0 +1,23 @@
+# A user's cloud computer: Chromium (driven by Playwright) and a shell.
+FROM python:3.12-slim
+
+# Browsers go to a shared folder, readable by the unprivileged user below.
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+
+# Everyday command-line tools (and libatomic, which Playwright's driver needs),
+# then Chromium's headless build (no window needed) and the libraries it needs.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl git ca-certificates fonts-noto-color-emoji libatomic1 \
+    && pip install --no-cache-dir playwright==1.65.3 fastapi uvicorn \
+    && playwright install --with-deps --only-shell chromium \
+    && rm -rf /var/lib/apt/lists/*
+
+# Everything runs as an ordinary user. Its home is kept between sessions (a volume).
+RUN useradd --create-home --uid 1000 sandbox
+WORKDIR /opt/computer
+COPY daemon.py .
+
+USER sandbox
+WORKDIR /home/sandbox
+EXPOSE 8000
+CMD ["uvicorn", "--app-dir", "/opt/computer", "daemon:app", "--host", "0.0.0.0", "--port", "8000"]

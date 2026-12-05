@@ -106,6 +106,7 @@ function toggle(plugin) {
         body: JSON.stringify({ enabled }),
       });
       const result = await resp.json();
+      document.dispatchEvent(new Event("plugins-changed"));
       if (result.connect_url) {
         input.checked = false; // it turns on once the account is linked
         startConnect(plugin, result.connect_url);

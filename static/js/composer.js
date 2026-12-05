@@ -22,8 +22,8 @@ function setReplying(on) {
   updateSendButton();
 }
 
-// Hooks other modules can set, e.g. the browser view opening when the agent browses.
-export const hooks = { onBrowser: null };
+// Hooks other modules can set, e.g. the computer view opening when the agent browses.
+export const hooks = { onComputer: null };
 
 async function sendMessage(text, attachments) {
   setReplying(true);
@@ -44,7 +44,7 @@ async function sendMessage(text, attachments) {
       reply.bubble.textContent = await errorMessage(resp);
       return;
     }
-    await readStream(resp, reply, { onTitle: setTitle, onBrowser: hooks.onBrowser });
+    await readStream(resp, reply, { onTitle: setTitle, onComputer: hooks.onComputer });
   } catch {
     reply.msg.querySelector(".thinking")?.remove();
     reply.msg.className = "msg error";

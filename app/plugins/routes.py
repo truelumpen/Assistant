@@ -3,12 +3,12 @@
 import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.auth import current_user
-from app.plugins import connectors, oauth, store, telegram
-from app.plugins.registry import PLUGINS, describe, status
+from app.plugins import computer, connectors, oauth, store, telegram
+from app.plugins.registry import PLUGINS, describe, is_enabled, status
 
 router = APIRouter()
 
@@ -112,4 +112,51 @@ def toggle_connector(connector_id: int, body: Toggle, user: dict = Depends(curre
 def remove_connector(connector_id: int, user: dict = Depends(current_user)):
     if not connectors.remove(user["id"], connector_id):
         raise HTTPException(status_code=404, detail="No such connector")
+    return {"ok": True}
+
+
+# ---------- Cloud computer: live view, take-over, wipe ----------
+
+
+def computer_user(user: dict = Depends(current_user)) -> dict:
+    """The user, if their Cloud computer plugin is switched on."""
+    saved = store.states(user["id"]).get("computer")
+    plugin = PLUGINS["computer"]
+    if not (is_enabled(plugin, saved) and status(plugin, user, saved) == "ready"):
+        raise HTTPException(status_code=403, detail="Switch on the Cloud computer plugin first.")
+    return user
+
+
+@router.get("/api/computer/view")
+async def computer_view(request: Request, user: dict = Depends(computer_user)):
+    """Relays the computer's screen (Server-Sent Events) for as long as the page watches."""
+    upstream = await computer.open_view(user)
+
+    async def close():
+        await upstream.aclose()
+        await upstream.extensions["client"].aclose()
+
+    if upstream.status_code >= 400:
+        await close()
+        raise HTTPException(status_code=503, detail="The computer isn't available right now.")
+
+    async def frames():
+        try:
+            async for chunk in upstream.aiter_raw():
+                yield chunk
+        finally:
+            await close()  # runs when the viewer closes the panel or the tab
+
+    return StreamingResponse(frames(), media_type="text/event-stream")
+
+
+@router.post("/api/computer/input")
+async def computer_input(request: Request, user: dict = Depends(computer_user)):
+    """The user taking over: a click, scroll or key press in the live view."""
+    return await computer.call(user, "POST", "input", await request.json())
+
+
+@router.delete("/api/computer")
+async def computer_wipe(user: dict = Depends(computer_user)):
+    await computer.wipe(user)
     return {"ok": True}

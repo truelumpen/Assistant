@@ -14,7 +14,7 @@ from app.tools.base import Tool
 
 log = logging.getLogger(__name__)
 
-MAX_ROUNDS = 6  # stops a confused model from looping on tools forever
+MAX_ROUNDS = 12  # browsing takes many small steps; this still stops a model looping forever
 
 
 async def run_turn(user: dict, messages: list[dict]) -> AsyncIterator[dict]:
@@ -22,20 +22,32 @@ async def run_turn(user: dict, messages: list[dict]) -> AsyncIterator[dict]:
     tools = tools_for(user)  # only the plugins this user has switched on
     schemas = [tool.schema() for tool in tools.values()]
 
+    said_something = False  # text from an earlier round gets a paragraph break before the next
     for _ in range(MAX_ROUNDS):
-        text, calls = "", []
-        if llm.gate.must_wait():
-            yield {"type": "queued"}
-        # The GPU slot is held only while the model generates, never while a tool
-        # runs or an approval waits, so one slow user can't block everyone else.
-        async with llm.gate.slot():
-            async for kind, value in llm.stream_chat(messages, schemas):
-                if kind == "text":
-                    text += value
-                    yield {"type": "token", "text": value}
-                else:
-                    calls.append(value)
+        for attempt in (1, 2):
+            text, calls = "", []
+            if llm.gate.must_wait():
+                yield {"type": "queued"}
+            try:
+                # The GPU slot is held only while the model generates, never while a tool
+                # runs or an approval waits, so one slow user can't block everyone else.
+                async with llm.gate.slot():
+                    async for kind, value in llm.stream_chat(messages, schemas):
+                        if kind == "text":
+                            if not text and said_something:
+                                yield {"type": "token", "text": "\n\n"}
+                            text += value
+                            yield {"type": "token", "text": value}
+                        else:
+                            calls.append(value)
+                break
+            except llm.ModelOutputError as exc:
+                # A garbled tool call: ask once more, unless words already reached the user.
+                if text or attempt == 2:
+                    raise
+                log.warning("Retrying a round after bad model output: %s", exc)
 
+        said_something = said_something or bool(text)
         messages.append({"role": "assistant", "content": text, "tool_calls": calls})
         if not calls:
             return
@@ -61,7 +73,7 @@ async def run_tool(user: dict, tool: Tool | None, name: str, args: dict) -> Asyn
         return
 
     label = tool.label(args)
-    yield {"type": "tool_start", "label": label}
+    yield {"type": "tool_start", "label": label, "computer": tool.shows_computer}
 
     if tool.risky and not user["full_access"]:
         approval_id = approvals.open_request(user["id"])
