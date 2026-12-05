@@ -10,6 +10,8 @@ const ICONS = {
   memory: '<path d="M12 3a6 6 0 0 0-4 10.5V17h8v-3.5A6 6 0 0 0 12 3z"/><path d="M9 21h6"/>',
   google_calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   gmail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  google_drive: '<path d="M8 3h8l6 11-4 7H6l-4-7z"/><path d="M8 3l6 11h8M2 14h12l-4 7"/>',
+  maps: '<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',
   github: '<circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10c0 4-6 3-10.5 6.5"/>',
   notion: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/>',
   telegram: '<path d="M21 4 3 11l6 2 2 6 3-4 5 4z"/><path d="m9 13 8-6"/>',
@@ -29,7 +31,6 @@ function icon(id) {
 
 const STATUS_NOTES = {
   unavailable: "Not set up on this server yet",
-  invite_only: "Invite only: ask the owner for access",
   needs_connect: "Connect your account to switch on",
 };
 
@@ -106,7 +107,7 @@ function makeSwitch({ checked, disabled = false, label, onChange }) {
 function toggle(plugin) {
   return makeSwitch({
     checked: plugin.enabled && plugin.status === "ready",
-    disabled: plugin.status === "unavailable" || plugin.status === "invite_only",
+    disabled: plugin.status === "unavailable",
     label: `${plugin.name} on or off`,
     onChange: async (enabled, input) => {
       const resp = await api(`/api/plugins/${plugin.id}`, {

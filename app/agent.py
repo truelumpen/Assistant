@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator
 
 from app import approvals, llm
 from app.plugins.registry import tools_for
-from app.tools.base import Seen, Tool
+from app.tools.base import Seen, Shown, Tool
 
 log = logging.getLogger(__name__)
 
@@ -109,11 +109,15 @@ async def run_tool(user: dict, tool: Tool | None, name: str, args: dict) -> Asyn
         log.warning("Tool %s failed: %r", name, exc)
         result, status = f"Error: {exc}", "error"
 
-    images = []
+    images, card = [], None
     if isinstance(result, Seen):
         result, images = result.text, result.images
+    elif isinstance(result, Shown):
+        result, card = result.text, result.card
     end = {"type": "tool_end", "status": status}
     if images:
         end["image"] = images[-1]  # the chat shows the user what the assistant saw
+    if card:
+        end["card"] = card
     yield end
     yield {"type": "result", "text": result, "images": images}

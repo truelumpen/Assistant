@@ -29,8 +29,10 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
   which leaves all the VRAM for the chat model. The text lands in the message
   box so you can check it before sending (`app/uploads.py`, `app/voice.py`).
 - **Plugins.** Users switch on what the assistant may use: web search and memory
-  are on by default; Google Calendar, Gmail, GitHub, Notion and Telegram are
-  connected per user with OAuth (or a bot link) and start off. Tokens are
+  are on by default, and so are Maps (a Google Maps Embed of a place or route,
+  kept with the message). Google Calendar, Gmail, Google Drive (`drive.file`:
+  only files it made), GitHub, Notion and Telegram are connected per user with
+  OAuth (or a bot link) and start off. Tokens are
   encrypted at rest with Fernet and never reach the model. Any MCP server can be
   added by URL as a **custom connector**; its tools always need approval
   (`app/plugins/`).

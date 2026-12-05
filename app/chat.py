@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app import agent, approvals, llm
 from app.auth import current_user
+from app.config import settings
 from app.db import get_db
 from app.tools.memory import recall
 from app.uploads import get_uploads, read_image, upload_dir
@@ -50,7 +51,8 @@ def owned_chat(db, chat_id: int, user: dict):
 
 @router.get("/me")
 def me(user: dict = Depends(current_user)):
-    return user
+    # The Maps key goes to the browser anyway (maps load there); it's locked to this site.
+    return {**user, "maps_key": settings.google_maps_key}
 
 
 @router.delete("/me")
@@ -233,6 +235,8 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
                     steps.append({"label": event["label"], "status": "running"})
                 elif event["type"] == "tool_end":
                     steps[-1]["status"] = event["status"]
+                    if "card" in event:
+                        steps[-1]["card"] = event["card"]
                 yield sse(event)
             yield sse({"type": "done", "title": title})
         except llm.ModelOutputError:

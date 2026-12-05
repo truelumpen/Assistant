@@ -20,6 +20,8 @@ def fake_api(monkeypatch):
         calls.append(request)
         for (method, suffix), body in routes.items():
             if request.method == method and request.url.path.endswith(suffix):
+                if isinstance(body, str):  # a file's own content, not JSON
+                    return httpx.Response(200, text=body)
                 return httpx.Response(200, json=body)
         return httpx.Response(404, json={"message": "not found"})
 
@@ -99,3 +101,37 @@ def test_notion_reads_blocks_as_markdownish_text(fake_api):
     ]}
     assert asyncio.run(notion.notion_read_page(USER, "p1")) == "# Plan\n- Ship it"
     assert calls[0].headers["notion-version"] == notion.VERSION
+
+
+# ---------- Drive ----------
+
+
+def test_drive_reads_a_doc_as_plain_text(fake_api):
+    routes, calls = fake_api
+    routes[("GET", "/files/d1")] = {"mimeType": google.DOC, "name": "Plan"}
+    routes[("GET", "/files/d1/export")] = "Step one."
+    out = asyncio.run(google.drive_read(USER, "d1"))
+    assert out == "Plan:\n\nStep one."
+    assert calls[-1].url.params["mimeType"] == "text/plain"
+
+
+def test_drive_creates_a_sheet_from_csv(fake_api):
+    routes, calls = fake_api
+    routes[("POST", "/upload/drive/v3/files")] = {"id": "s1", "name": "Budget", "webViewLink": "https://docs/s1"}
+    out = asyncio.run(google.drive_create(USER, "Budget", "item,cost\nrent,900", kind="sheet"))
+    assert out == "Created Budget: https://docs/s1 [id: s1]"
+    sent = calls[-1]
+    assert sent.url.params["uploadType"] == "multipart"
+    body = sent.content.decode()
+    # One part says what the file is, the other is its content.
+    assert '"mimeType": "application/vnd.google-apps.spreadsheet"' in body
+    assert "Content-Type: text/csv" in body and "rent,900" in body
+    boundary = sent.headers["content-type"].split("boundary=")[1]
+    assert body.endswith(f"--{boundary}--")
+
+
+def test_drive_list_escapes_quotes_in_the_name(fake_api):
+    routes, calls = fake_api
+    routes[("GET", "/drive/v3/files")] = {"files": []}
+    asyncio.run(google.drive_list(USER, name="Bob's notes"))
+    assert calls[-1].url.params["q"] == "trashed = false and name contains 'Bob\\'s notes'"

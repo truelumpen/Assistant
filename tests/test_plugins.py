@@ -29,12 +29,7 @@ def test_core_plugins_are_on_and_account_plugins_off(client, alice, google_confi
     assert not plugins["google_calendar"]["enabled"]
     assert plugins["google_calendar"]["status"] == "needs_connect"
     assert plugins["github"]["status"] == "unavailable"  # no GitHub app set up in tests
-    assert plugins["gmail"]["status"] == "invite_only"
-
-
-def test_gmail_opens_up_for_invited_users(client, alice, google_configured, monkeypatch):
-    monkeypatch.setattr(settings, "gmail_test_users", "someone@else.com, ALICE@example.com")
-    assert by_id(client)["gmail"]["status"] == "needs_connect"
+    assert plugins["gmail"]["status"] == "needs_connect"
 
 
 def test_switching_a_plugin_off_hides_its_tools_from_the_model(client, alice, fake_model):
@@ -51,7 +46,7 @@ def test_switching_a_plugin_off_hides_its_tools_from_the_model(client, alice, fa
 def test_switching_on_an_unconnected_plugin_asks_to_connect(client, alice, google_configured):
     resp = client.put("/api/plugins/google_calendar", json={"enabled": True}).json()
     assert resp == {"connect_url": "/plugins/google_calendar/connect"}
-    assert client.put("/api/plugins/gmail", json={"enabled": True}).status_code == 403
+    assert client.put("/api/plugins/github", json={"enabled": True}).status_code == 403  # not set up
 
 
 def test_oauth_connect_and_callback(client, alice, google_configured, monkeypatch):

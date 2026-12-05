@@ -2,7 +2,7 @@
 // "Thinking…" placeholder. Also reads the streamed reply as it arrives.
 
 import { api } from "./api.js";
-import { els } from "./state.js";
+import { els, state } from "./state.js";
 
 export function renderMarkdown(text) {
   // marked turns Markdown into HTML; DOMPurify strips anything that could run script.
@@ -41,7 +41,10 @@ export function addMessage(role, text = "", steps = [], attachments = []) {
   msg.append(stepList, bubble);
   if (!text && role === "user") bubble.remove();  // a message that is only files
   els.messages.append(msg);
-  steps.forEach((step) => addStep(stepList, step.label, step.status));
+  steps.forEach((step) => {
+    const el = addStep(stepList, step.label, step.status);
+    if (step.card) addCard(el, step.card);
+  });
   scrollToBottom();
   return { msg, stepList, bubble };
 }
@@ -114,6 +117,31 @@ function addScreenshot(step, base64) {
   img.alt = "What the assistant saw";
   link.append(img);
   step.after(link);
+  scrollToBottom();
+}
+
+// Something a tool put in the chat for the user, kept with the message.
+// For now that's a map: a Google Maps Embed of a place or a route.
+function addCard(step, card) {
+  if (card.kind !== "map" || !state.me?.maps_key) return;
+  const params = new URLSearchParams({ key: state.me.maps_key });
+  let mode = "place";
+  if (card.origin) {
+    mode = "directions";
+    params.set("origin", card.origin);
+    params.set("destination", card.destination);
+    params.set("mode", card.travel);
+  } else {
+    params.set("q", card.place);
+  }
+  const map = document.createElement("iframe");
+  map.className = "map-card";
+  map.src = `https://www.google.com/maps/embed/v1/${mode}?${params}`;
+  map.title = card.place || `Route to ${card.destination}`;
+  map.loading = "lazy";
+  map.referrerPolicy = "no-referrer-when-downgrade";  // Google checks the key against the site
+  map.allowFullscreen = true;
+  step.after(map);
   scrollToBottom();
 }
 
@@ -201,6 +229,7 @@ export async function readStream(resp, { msg, stepList, bubble }, { onTitle, onC
       } else if (event.type === "tool_end") {
         setStepStatus(step, event.status);
         if (event.image) addScreenshot(step, event.image);
+        if (event.card) addCard(step, event.card);
         setThinking(msg, true);  // the model reads the result next
       } else if (event.type === "done") {
         setThinking(msg, false);

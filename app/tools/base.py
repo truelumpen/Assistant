@@ -13,11 +13,19 @@ class Seen:
 
 
 @dataclass(frozen=True)
+class Shown:
+    """A tool result that also puts something in the chat for the user, kept
+    with the message: a card, e.g. {"kind": "map", "place": "Chicago"}."""
+    text: str
+    card: dict
+
+
+@dataclass(frozen=True)
 class Tool:
     name: str
     description: str
     parameters: dict  # JSON Schema for the arguments
-    run: Callable[..., Awaitable[str | Seen]]  # run(user, **args) -> what the model gets back
+    run: Callable[..., Awaitable[str | Seen | Shown]]  # run(user, **args) -> what the model gets back
     label: Callable[[dict], str]  # what the user sees, e.g. "Searching the web for …"
     # Risky tools act on the world (send, delete, run). In "ask first" mode the
     # user must approve each call before it runs.

@@ -1,6 +1,8 @@
-"""Google Calendar and Gmail tools, calling Google's REST APIs with the user's token."""
+"""Google Calendar, Gmail and Drive tools, calling Google's REST APIs with the user's token."""
 
 import base64
+import json
+import os
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
@@ -11,17 +13,30 @@ from app.tools.base import Tool
 
 CALENDAR = "https://www.googleapis.com/calendar/v3/calendars/primary"
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
+DRIVE = "https://www.googleapis.com/drive/v3/files"
+DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
 BODY_CHARS = 6_000
 
 
-async def _google(user: dict, plugin_id: str, method: str, url: str, **kwargs) -> dict:
+async def _request(user: dict, plugin_id: str, method: str, url: str, headers: dict | None = None,
+                   **kwargs) -> httpx.Response:
     token = await access_token(user["id"], plugin_id, "google")
-    async with httpx.AsyncClient(timeout=20) as client:
-        resp = await client.request(method, url, headers={"Authorization": f"Bearer {token}"}, **kwargs)
+    async with httpx.AsyncClient(timeout=30) as client:
+        resp = await client.request(
+            method, url, headers={"Authorization": f"Bearer {token}", **(headers or {})}, **kwargs
+        )
     if resp.status_code >= 400:
         # Google's error message is the most useful thing the model can tell the user.
-        message = resp.json().get("error", {}).get("message", resp.text[:200]) if resp.content else ""
+        try:
+            message = resp.json().get("error", {}).get("message", "")
+        except ValueError:
+            message = resp.text[:200]
         raise RuntimeError(f"Google said: {message or resp.status_code}")
+    return resp
+
+
+async def _google(user: dict, plugin_id: str, method: str, url: str, **kwargs) -> dict:
+    resp = await _request(user, plugin_id, method, url, **kwargs)
     return resp.json() if resp.content else {}
 
 
@@ -212,6 +227,141 @@ GMAIL_TOOLS = [
         },
         run=gmail_send,
         label=lambda args: f"Sending an email to {args.get('to', '')}",
+        risky=True,
+    ),
+]
+
+
+# ---------- Drive ----------
+# The drive.file scope: Assistant only sees files it created itself. That keeps
+# the rest of the user's Drive private, and Google needs no security audit for it.
+
+DOC = "application/vnd.google-apps.document"
+SHEET = "application/vnd.google-apps.spreadsheet"
+# What we upload, per kind of file. Drive turns text into a Doc and CSV into a Sheet.
+KINDS = {"doc": (DOC, "text/plain"), "sheet": (SHEET, "text/csv"), "text": ("text/plain", "text/plain")}
+FILE_FIELDS = "id,name,mimeType,modifiedTime,webViewLink"
+
+
+async def drive_list(user: dict, name: str = "") -> str:
+    query = "trashed = false"
+    if name:
+        query += " and name contains '{}'".format(name.replace("\\", "").replace("'", "\\'"))
+    data = await _google(
+        user, "google_drive", "GET", DRIVE,
+        params={"q": query, "orderBy": "modifiedTime desc", "pageSize": 30, "fields": f"files({FILE_FIELDS})"},
+    )
+    files = data.get("files", [])
+    if not files:
+        return "No files yet. (Assistant only sees files it created in the user's Drive.)"
+    return "\n".join(
+        f"- {f['name']} ({f['mimeType'].rsplit('.', 1)[-1]}, changed {f['modifiedTime'][:10]}) "
+        f"[id: {f['id']}] {f.get('webViewLink', '')}"
+        for f in files
+    )
+
+
+async def drive_read(user: dict, file_id: str) -> str:
+    meta = await _google(user, "google_drive", "GET", f"{DRIVE}/{file_id}", params={"fields": "mimeType,name"})
+    kind = meta["mimeType"]
+    if kind == DOC:
+        resp = await _request(user, "google_drive", "GET", f"{DRIVE}/{file_id}/export",
+                              params={"mimeType": "text/plain"})
+    elif kind == SHEET:
+        resp = await _request(user, "google_drive", "GET", f"{DRIVE}/{file_id}/export",
+                              params={"mimeType": "text/csv"})
+    elif kind.startswith("text/") or kind in ("application/json", "text/csv"):
+        resp = await _request(user, "google_drive", "GET", f"{DRIVE}/{file_id}", params={"alt": "media"})
+    else:
+        return f"{meta['name']} is a {kind} file, which can't be read as text."
+    text = resp.text
+    if len(text) > BODY_CHARS:
+        text = text[:BODY_CHARS] + "\n[file cut off here]"
+    return f"{meta['name']}:\n\n{text}"
+
+
+def _multipart(metadata: dict, content: str, content_type: str) -> tuple[bytes, str]:
+    """Drive's upload format: the file's details and its content in one request."""
+    boundary = "assistant-" + base64.urlsafe_b64encode(os.urandom(12)).decode()
+    body = (
+        f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{json.dumps(metadata)}\r\n"
+        f"--{boundary}\r\nContent-Type: {content_type}; charset=UTF-8\r\n\r\n{content}\r\n"
+        f"--{boundary}--"
+    )
+    return body.encode(), f"multipart/related; boundary={boundary}"
+
+
+async def drive_create(user: dict, name: str, content: str, kind: str = "doc") -> str:
+    drive_type, upload_type = KINDS.get(kind, KINDS["doc"])
+    body, content_type = _multipart({"name": name, "mimeType": drive_type}, content, upload_type)
+    made = await _google(
+        user, "google_drive", "POST", DRIVE_UPLOAD,
+        params={"uploadType": "multipart", "fields": FILE_FIELDS},
+        headers={"Content-Type": content_type}, content=body,
+    )
+    return f"Created {made['name']}: {made.get('webViewLink', '')} [id: {made['id']}]"
+
+
+async def drive_update(user: dict, file_id: str, content: str) -> str:
+    meta = await _google(user, "google_drive", "GET", f"{DRIVE}/{file_id}", params={"fields": "mimeType"})
+    upload_type = "text/csv" if meta["mimeType"] == SHEET else "text/plain"
+    made = await _google(
+        user, "google_drive", "PATCH", f"{DRIVE_UPLOAD}/{file_id}",
+        params={"uploadType": "media", "fields": FILE_FIELDS},
+        headers={"Content-Type": f"{upload_type}; charset=UTF-8"}, content=content.encode(),
+    )
+    return f"Updated {made['name']}: {made.get('webViewLink', '')}"
+
+
+FILE_ID = {"type": "string", "description": "The file's id, from drive_list or drive_create"}
+
+DRIVE_TOOLS = [
+    Tool(
+        name="drive_list",
+        description="List the files Assistant has made in the user's Google Drive, newest first.",
+        parameters={
+            "type": "object",
+            "properties": {"name": {"type": "string", "description": "Only files whose name contains this"}},
+        },
+        run=drive_list,
+        label=lambda args: "Looking in your Drive",
+    ),
+    Tool(
+        name="drive_read",
+        description="Read a Google Doc, Sheet (as CSV) or text file from the user's Drive.",
+        parameters={"type": "object", "properties": {"file_id": FILE_ID}, "required": ["file_id"]},
+        run=drive_read,
+        label=lambda args: "Reading a file from your Drive",
+    ),
+    Tool(
+        name="drive_create",
+        description=(
+            "Save something to the user's Google Drive. kind 'doc' makes a Google Doc from plain text, "
+            "'sheet' makes a Google Sheet from CSV, 'text' a plain text file. Returns its link."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "File name"},
+                "content": {"type": "string", "description": "Plain text, or CSV for a sheet"},
+                "kind": {"type": "string", "enum": ["doc", "sheet", "text"]},
+            },
+            "required": ["name", "content"],
+        },
+        run=drive_create,
+        label=lambda args: f"Saving “{args.get('name', 'a file')}” to your Drive",
+        risky=True,
+    ),
+    Tool(
+        name="drive_update",
+        description="Replace the whole content of a file Assistant made earlier (text, or CSV for a sheet).",
+        parameters={
+            "type": "object",
+            "properties": {"file_id": FILE_ID, "content": {"type": "string"}},
+            "required": ["file_id", "content"],
+        },
+        run=drive_update,
+        label=lambda args: "Updating a file in your Drive",
         risky=True,
     ),
 ]

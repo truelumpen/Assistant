@@ -31,7 +31,7 @@ def toggle(plugin_id: str, body: Toggle, user: dict = Depends(current_user)):
     if plugin is None:
         raise HTTPException(status_code=404, detail="No such plugin")
     current = status(plugin, user, store.states(user["id"]).get(plugin_id))
-    if body.enabled and current in ("unavailable", "invite_only"):
+    if body.enabled and current == "unavailable":
         raise HTTPException(status_code=403, detail="This plugin isn't available to you.")
     if body.enabled and current == "needs_connect":
         # Switching on an unconnected plugin means connecting it first; the
@@ -56,7 +56,7 @@ def connect(plugin_id: str, request: Request, user: dict = Depends(current_user)
     plugin = PLUGINS.get(plugin_id)
     if plugin is None or plugin.oauth is None:
         raise HTTPException(status_code=404, detail="No such plugin")
-    if status(plugin, user) in ("unavailable", "invite_only"):
+    if status(plugin, user) == "unavailable":
         return RedirectResponse(f"/?plugin_error={plugin_id}")
     provider_name, scopes = plugin.oauth
     return RedirectResponse(oauth.consent_url(provider_name, plugin_id, scopes, request, user))

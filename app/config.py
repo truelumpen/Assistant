@@ -38,9 +38,9 @@ class Settings(BaseSettings):
     notion_client_secret: str = ""
     telegram_bot_token: str = ""
     telegram_bot_username: str = ""
-    # Gmail's inbox scopes only work for test users listed in the Google project.
-    # Comma-separated emails; must match that list.
-    gmail_test_users: str = ""
+
+    # Maps Embed key. It's visible in the page, so restrict it to this site in Google Cloud.
+    google_maps_key: str = ""
 
     # The computer manager (sandbox/manager) and the token that proves we're the app.
     computer_manager_url: str = ""

@@ -2,7 +2,6 @@
 
 A plugin's status for a user is one of:
 - "unavailable": this server has no keys for it (e.g. no GitHub app set up)
-- "invite_only": the user isn't on its allow-list (Gmail, see config)
 - "needs_connect": it needs an account and the user hasn't connected one
 - "ready": usable; its tools reach the model whenever the user has it switched on
 """
@@ -11,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.config import settings
-from app.plugins import computer, connectors, device, github, google, notion, store, telegram
+from app.plugins import computer, connectors, device, github, google, maps, notion, store, telegram
 from app.tools import memory, web
 from app.tools.base import Tool
 
@@ -31,16 +30,10 @@ class Plugin:
     configured: Callable[[], bool] = lambda: True
     # A live status line for the card, once connected (e.g. "Bridge running").
     detail: Callable[[dict], str] | None = None
-    allowed: Callable[[dict], bool] = lambda user: True
 
     @property
     def needs_account(self) -> bool:
         return self.oauth is not None or self.link is not None
-
-
-def _gmail_allowed(user: dict) -> bool:
-    invited = {e.strip().lower() for e in settings.gmail_test_users.split(",") if e.strip()}
-    return user["email"].lower() in invited
 
 
 PLUGINS: dict[str, Plugin] = {
@@ -59,6 +52,14 @@ PLUGINS: dict[str, Plugin] = {
             description="Remembers what you tell it about yourself, across chats.",
             tools=memory.TOOLS,
             default_on=True,
+        ),
+        Plugin(
+            id="maps",
+            name="Maps",
+            description="Shows places and routes on a Google map in the chat.",
+            tools=maps.TOOLS,
+            default_on=True,
+            configured=lambda: bool(settings.google_maps_key),
         ),
         Plugin(
             id="computer",
@@ -84,7 +85,14 @@ PLUGINS: dict[str, Plugin] = {
             oauth=("google", "https://www.googleapis.com/auth/gmail.readonly "
                              "https://www.googleapis.com/auth/gmail.send"),
             configured=lambda: bool(settings.google_client_id),
-            allowed=_gmail_allowed,
+        ),
+        Plugin(
+            id="google_drive",
+            name="Google Drive",
+            description="Saves docs and sheets to your Drive, and reads the ones it made.",
+            tools=google.DRIVE_TOOLS,
+            oauth=("google", "https://www.googleapis.com/auth/drive.file"),
+            configured=lambda: bool(settings.google_client_id),
         ),
         Plugin(
             id="github",
@@ -128,8 +136,6 @@ PLUGINS: dict[str, Plugin] = {
 def status(plugin: Plugin, user: dict, saved: dict | None = None) -> str:
     if not plugin.configured():
         return "unavailable"
-    if not plugin.allowed(user):
-        return "invite_only"
     if plugin.needs_account and not (saved and saved["connected"]):
         return "needs_connect"
     return "ready"

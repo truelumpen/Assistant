@@ -221,3 +221,23 @@ def test_a_tools_screenshot_reaches_the_model_and_the_page(client, alice, fake_m
     events = read_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Look"}))
     assert {"type": "tool_end", "status": "done", "image": "c2NyZWVu"} in events
     assert fake_model.seen[1][-1] == {"role": "tool", "tool_name": "look", "content": "The screen.", "images": ["c2NyZWVu"]}
+
+
+def test_a_map_card_is_kept_with_the_reply(client, alice, fake_model, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "google_maps_key", "maps-key")
+    fake_model.rounds = [
+        [{"name": "show_map", "arguments": {"origin": "Union Station", "destination": "Navy Pier",
+                                            "travel": "teleport"}}],
+        ["Here you go."],
+    ]
+    chat = client.post("/api/chats").json()
+
+    events = read_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "how do I get there"}))
+
+    card = {"kind": "map", "origin": "Union Station", "destination": "Navy Pier", "travel": "driving"}
+    assert {"type": "tool_end", "status": "done", "card": card} in events
+    assert "route is now shown" in fake_model.seen[1][-1]["content"]
+    saved = client.get(f"/api/chats/{chat['id']}/messages").json()[-1]
+    assert saved["steps"][0]["card"] == card
+    assert client.get("/api/me").json()["maps_key"] == "maps-key"
