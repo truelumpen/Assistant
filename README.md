@@ -66,6 +66,7 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
 - [x] Phase 3: file and image uploads, voice input
 - [x] Phase 4: a sandboxed terminal and browser for each user, with a live view
 - [x] Plugins page: Calendar, Gmail, GitHub, Notion, Telegram, custom MCP connectors
+- [x] Night page: a Cloudflare Worker game while the server sleeps (`night/`)
 - [ ] Phase 5: reminders
 - [ ] Phase 6: desktop bridge to your own computer, Telegram / Slack / Discord
 

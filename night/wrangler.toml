@@ -1,0 +1,11 @@
+# The night page: a Cloudflare Worker in front of both home-server sites.
+# It passes every request through, and only steps in when the server is off.
+name = "night-page"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+routes = [
+  { pattern = "assistant.truelumpen.dev/*", zone_name = "truelumpen.dev" },
+  { pattern = "buysen.truelumpen.dev/*", zone_name = "truelumpen.dev" },
+]
+# worker.js imports game.html as a string: Wrangler does that for .html by default.
