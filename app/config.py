@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""
     telegram_bot_username: str = ""
 
+    # Calendar, Gmail and Drive stay hidden until the Google app is published:
+    # before that, Google blocks everyone who isn't a test user.
+    google_published: bool = False
+
     # Maps Embed key. It's visible in the page, so restrict it to this site in Google Cloud.
     google_maps_key: str = ""
 

@@ -1,7 +1,7 @@
 """Every plugin, and which tools a given user's assistant may use right now.
 
 A plugin's status for a user is one of:
-- "unavailable": this server has no keys for it (e.g. no GitHub app set up)
+- "unavailable": this server has no keys for it (e.g. no GitHub app set up), or it's unlisted
 - "needs_connect": it needs an account and the user hasn't connected one
 - "ready": usable; its tools reach the model whenever the user has it switched on
 """
@@ -30,6 +30,8 @@ class Plugin:
     configured: Callable[[], bool] = lambda: True
     # A live status line for the card, once connected (e.g. "Bridge running").
     detail: Callable[[dict], str] | None = None
+    # Unlisted plugins don't show on the Plugins page and can't be used.
+    listed: Callable[[], bool] = lambda: True
 
     @property
     def needs_account(self) -> bool:
@@ -76,6 +78,7 @@ PLUGINS: dict[str, Plugin] = {
             oauth=("google", "https://www.googleapis.com/auth/calendar.events "
                              "https://www.googleapis.com/auth/calendar.readonly"),
             configured=lambda: bool(settings.google_client_id),
+            listed=lambda: settings.google_published,
         ),
         Plugin(
             id="gmail",
@@ -85,6 +88,7 @@ PLUGINS: dict[str, Plugin] = {
             oauth=("google", "https://www.googleapis.com/auth/gmail.readonly "
                              "https://www.googleapis.com/auth/gmail.send"),
             configured=lambda: bool(settings.google_client_id),
+            listed=lambda: settings.google_published,
         ),
         Plugin(
             id="google_drive",
@@ -93,6 +97,7 @@ PLUGINS: dict[str, Plugin] = {
             tools=google.DRIVE_TOOLS,
             oauth=("google", "https://www.googleapis.com/auth/drive.file"),
             configured=lambda: bool(settings.google_client_id),
+            listed=lambda: settings.google_published,
         ),
         Plugin(
             id="github",
@@ -134,7 +139,7 @@ PLUGINS: dict[str, Plugin] = {
 
 
 def status(plugin: Plugin, user: dict, saved: dict | None = None) -> str:
-    if not plugin.configured():
+    if not plugin.listed() or not plugin.configured():
         return "unavailable"
     if plugin.needs_account and not (saved and saved["connected"]):
         return "needs_connect"
@@ -150,6 +155,8 @@ def describe(user: dict) -> list[dict]:
     saved = store.states(user["id"])
     cards = []
     for p in PLUGINS.values():
+        if not p.listed():
+            continue
         state = status(p, user, saved.get(p.id))
         cards.append({
             "id": p.id,

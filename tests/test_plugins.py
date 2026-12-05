@@ -16,6 +16,14 @@ from app.plugins.registry import PLUGINS, tools_for
 def google_configured(monkeypatch):
     monkeypatch.setattr(settings, "google_client_id", "client-123")
     monkeypatch.setattr(settings, "google_client_secret", "secret-456")
+    monkeypatch.setattr(settings, "google_published", True)
+
+
+def test_google_plugins_stay_hidden_until_the_app_is_published(client, alice, google_configured, monkeypatch):
+    monkeypatch.setattr(settings, "google_published", False)
+    assert "gmail" not in by_id(client)
+    assert client.put("/api/plugins/gmail", json={"enabled": True}).status_code == 403
+    assert client.get("/plugins/gmail/connect", follow_redirects=False).headers["location"].startswith("/?plugin_error")
 
 
 def by_id(client) -> dict:
