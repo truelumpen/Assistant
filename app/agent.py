@@ -9,7 +9,8 @@ import logging
 from collections.abc import AsyncIterator
 
 from app import approvals, llm
-from app.tools import TOOLS
+from app.plugins.registry import tools_for
+from app.tools.base import Tool
 
 log = logging.getLogger(__name__)
 
@@ -18,7 +19,8 @@ MAX_ROUNDS = 6  # stops a confused model from looping on tools forever
 
 async def run_turn(user: dict, messages: list[dict]) -> AsyncIterator[dict]:
     """Yields events for the browser: queued, token, tool_start, approval, tool_end."""
-    schemas = [tool.schema() for tool in TOOLS.values()]
+    tools = tools_for(user)  # only the plugins this user has switched on
+    schemas = [tool.schema() for tool in tools.values()]
 
     for _ in range(MAX_ROUNDS):
         text, calls = "", []
@@ -41,7 +43,7 @@ async def run_turn(user: dict, messages: list[dict]) -> AsyncIterator[dict]:
         for call in calls:
             name, args = call["name"], call.get("arguments") or {}
             result = ""
-            async for event in run_tool(user, name, args):
+            async for event in run_tool(user, tools.get(name), name, args):
                 if event["type"] == "result":
                     result = event["text"]
                 else:
@@ -51,10 +53,9 @@ async def run_turn(user: dict, messages: list[dict]) -> AsyncIterator[dict]:
     yield {"type": "token", "text": "\n\n_Stopped: that took too many steps._"}
 
 
-async def run_tool(user: dict, name: str, args: dict) -> AsyncIterator[dict]:
+async def run_tool(user: dict, tool: Tool | None, name: str, args: dict) -> AsyncIterator[dict]:
     """Runs one tool call, asking for approval first if needed.
     Ends with a {"type": "result"} event holding the text for the model."""
-    tool = TOOLS.get(name)
     if tool is None:
         yield {"type": "result", "text": f"Error: there is no tool called {name}."}
         return

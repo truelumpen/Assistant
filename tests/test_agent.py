@@ -5,7 +5,6 @@ import httpx
 import pytest
 
 from app import agent, approvals
-from app.tools import TOOLS
 from app.tools.base import Tool
 from app.tools.web import is_public, open_page
 
@@ -31,7 +30,7 @@ def risky_tool(monkeypatch):
         label=lambda args: f"Deleting {args['target']}",
         risky=True,
     )
-    monkeypatch.setitem(TOOLS, tool.name, tool)
+    monkeypatch.setattr(agent, "tools_for", lambda user: {tool.name: tool})
     return ran
 
 

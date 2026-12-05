@@ -2,6 +2,7 @@ import os
 
 # Settings are read at import time, so set them before the app is imported.
 os.environ["SESSION_SECRET"] = "test-secret"
+os.environ["PLUGIN_KEY"] = "Pq9k3J8V0m0u0Yx3mJm1o1Uu8o0c3c5Qm7S4bXyGx0A="  # a test-only Fernet key
 
 import pytest
 from fastapi.testclient import TestClient
@@ -54,9 +55,11 @@ class FakeModel:
     def __init__(self):
         self.rounds: list[list] = []
         self.seen: list[list[dict]] = []  # the messages sent on each call
+        self.tool_names: list[list[str]] = []  # the tools offered on each call
 
     async def stream_chat(self, messages, tools):
         self.seen.append([dict(m) for m in messages])
+        self.tool_names.append([t["function"]["name"] for t in tools])
         for item in self.rounds.pop(0) if self.rounds else ["Hello", " there", "!"]:
             if isinstance(item, str):
                 yield "text", item

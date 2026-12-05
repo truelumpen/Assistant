@@ -1,0 +1,6 @@
+/* Privacy and Terms: one readable column. */
+body { max-width: 680px; margin: 0 auto; padding: 48px 20px 80px; line-height: 1.65; }
+h1 { font-size: 1.8rem; letter-spacing: -0.02em; margin-bottom: 4px; }
+h2 { font-size: 1.1rem; margin-top: 32px; }
+a { color: inherit; }
+.back { display: inline-block; margin-bottom: 24px; color: var(--muted); text-decoration: none; }

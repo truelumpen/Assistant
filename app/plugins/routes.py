@@ -1,0 +1,115 @@
+"""The Plugins page API, the OAuth connect flow, and custom connectors."""
+
+import secrets
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, Field
+
+from app.auth import current_user
+from app.plugins import connectors, oauth, store, telegram
+from app.plugins.registry import PLUGINS, describe, status
+
+router = APIRouter()
+
+
+@router.get("/api/plugins")
+def list_plugins(user: dict = Depends(current_user)):
+    return {"plugins": describe(user), "connectors": connectors.list_for(user["id"])}
+
+
+class Toggle(BaseModel):
+    enabled: bool
+
+
+@router.put("/api/plugins/{plugin_id}")
+def toggle(plugin_id: str, body: Toggle, user: dict = Depends(current_user)):
+    plugin = PLUGINS.get(plugin_id)
+    if plugin is None:
+        raise HTTPException(status_code=404, detail="No such plugin")
+    current = status(plugin, user, store.states(user["id"]).get(plugin_id))
+    if body.enabled and current in ("unavailable", "invite_only"):
+        raise HTTPException(status_code=403, detail="This plugin isn't available to you.")
+    if body.enabled and current == "needs_connect":
+        # Switching on an unconnected plugin means connecting it first; the
+        # plugin turns on by itself once the account is linked.
+        if plugin.linked:
+            return {"connect_url": telegram.link_url(user["id"])}
+        return {"connect_url": f"/plugins/{plugin_id}/connect"}
+    store.set_enabled(user["id"], plugin_id, body.enabled)
+    return {"enabled": body.enabled}
+
+
+@router.delete("/api/plugins/{plugin_id}/connection")
+def disconnect(plugin_id: str, user: dict = Depends(current_user)):
+    if plugin_id not in PLUGINS:
+        raise HTTPException(status_code=404, detail="No such plugin")
+    store.disconnect(user["id"], plugin_id)
+    return {"ok": True}
+
+
+@router.get("/plugins/{plugin_id}/connect")
+def connect(plugin_id: str, request: Request, user: dict = Depends(current_user)):
+    plugin = PLUGINS.get(plugin_id)
+    if plugin is None or plugin.oauth is None:
+        raise HTTPException(status_code=404, detail="No such plugin")
+    if status(plugin, user) in ("unavailable", "invite_only"):
+        return RedirectResponse(f"/?plugin_error={plugin_id}")
+    provider_name, scopes = plugin.oauth
+    return RedirectResponse(oauth.consent_url(provider_name, plugin_id, scopes, request, user))
+
+
+@router.get("/plugins/callback/{provider_name}")
+async def callback(provider_name: str, request: Request, user: dict = Depends(current_user)):
+    pending = request.session.pop("oauth", None)
+    state_ok = (
+        pending is not None
+        and secrets.compare_digest(pending["state"], request.query_params.get("state", ""))
+        and pending["user"] == user["id"]
+        and provider_name in oauth.providers()
+    )
+    code = request.query_params.get("code")
+    if not state_ok or not code:  # also the case when the user pressed "Cancel"
+        return RedirectResponse("/?plugin_error=1")
+    try:
+        tokens = await oauth.exchange(
+            provider_name,
+            {"grant_type": "authorization_code", "code": code, "redirect_uri": oauth.callback_url(provider_name)},
+        )
+    except Exception:
+        return RedirectResponse(f"/?plugin_error={pending['plugin']}")
+    store.save_credentials(user["id"], pending["plugin"], tokens)
+    return RedirectResponse(f"/?plugin_connected={pending['plugin']}")
+
+
+# ---------- Custom connectors ----------
+
+
+class NewConnector(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    url: str = Field(min_length=8, max_length=500)
+    token: str | None = Field(default=None, max_length=2000)
+
+
+@router.post("/api/connectors")
+async def add_connector(body: NewConnector, user: dict = Depends(current_user)):
+    try:
+        return await connectors.add(user["id"], body.name.strip(), body.url.strip(), body.token or None)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Couldn't reach an MCP server at that URL.")
+
+
+@router.put("/api/connectors/{connector_id}")
+def toggle_connector(connector_id: int, body: Toggle, user: dict = Depends(current_user)):
+    if not connectors.set_enabled(user["id"], connector_id, body.enabled):
+        raise HTTPException(status_code=404, detail="No such connector")
+    return {"enabled": body.enabled}
+
+
+@router.delete("/api/connectors/{connector_id}")
+def remove_connector(connector_id: int, user: dict = Depends(current_user)):
+    if not connectors.remove(user["id"], connector_id):
+        raise HTTPException(status_code=404, detail="No such connector")
+    return {"ok": True}

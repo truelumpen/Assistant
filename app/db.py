@@ -54,6 +54,26 @@ CREATE TABLE IF NOT EXISTS uploads (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Per-user plugin state. No row means the plugin's default (on or off).
+CREATE TABLE IF NOT EXISTS user_plugins (
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    plugin_id   TEXT NOT NULL,
+    enabled     INTEGER NOT NULL,
+    credentials TEXT,                  -- encrypted JSON (tokens), NULL if not connected
+    PRIMARY KEY (user_id, plugin_id)
+);
+
+-- MCP servers a user added by URL ("custom connectors").
+CREATE TABLE IF NOT EXISTS connectors (
+    id          INTEGER PRIMARY KEY,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    url         TEXT NOT NULL,
+    credentials TEXT,                  -- encrypted bearer token, if the server needs one
+    tools       TEXT NOT NULL,         -- JSON list of the tools it offered when added
+    enabled     INTEGER NOT NULL DEFAULT 1
+);
+
 CREATE INDEX IF NOT EXISTS chats_by_user ON chats(user_id, updated_at);
 CREATE INDEX IF NOT EXISTS messages_by_chat ON messages(chat_id, id);
 """

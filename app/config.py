@@ -27,6 +27,24 @@ class Settings(BaseSettings):
     max_parallel: int = 2
     max_waiting: int = 8
 
+    # Encrypts plugin credentials (OAuth tokens) in the database. Generate with:
+    #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    plugin_key: str = ""
+
+    # Plugins whose keys are missing are shown as "not set up on this server".
+    github_client_id: str = ""
+    github_client_secret: str = ""
+    notion_client_id: str = ""
+    notion_client_secret: str = ""
+    telegram_bot_token: str = ""
+    telegram_bot_username: str = ""
+    # Gmail's inbox scopes only work for test users listed in the Google project.
+    # Comma-separated emails; must match that list.
+    gmail_test_users: str = ""
+
+    # Shown on the Privacy and Terms pages as the way to reach the owner.
+    contact_email: str = ""
+
     # Everything the app stores lives here: the database, uploads, the speech model.
     data_dir: str = "data"
 

@@ -89,3 +89,24 @@ def test_model_failure_reports_error(client, alice, monkeypatch):
 def test_empty_message_is_rejected(client, alice):
     chat = client.post("/api/chats").json()
     assert client.post(f"/api/chats/{chat['id']}/messages", json={"content": ""}).status_code == 422
+
+
+def test_delete_account_erases_everything(client, alice, fake_model):
+    from app.db import get_db
+
+    chat = client.post("/api/chats").json()
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Hi"})
+    upload = client.post("/api/uploads", files={"file": ("a.txt", b"hello", "text/plain")}).json()
+
+    assert client.delete("/api/me").json() == {"ok": True}
+
+    with get_db() as db:
+        for table in ("users", "chats", "messages", "uploads"):
+            assert db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+    from app.uploads import upload_dir
+    assert not (upload_dir() / upload["id"]).exists()
+
+
+def test_privacy_and_terms_are_public(client):
+    assert "Limited Use" in client.get("/privacy").text
+    assert client.get("/terms").status_code == 200

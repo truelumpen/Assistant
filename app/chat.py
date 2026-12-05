@@ -5,7 +5,7 @@ import json
 import logging
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
@@ -13,7 +13,7 @@ from app import agent, approvals, llm
 from app.auth import current_user
 from app.db import get_db
 from app.tools.memory import recall
-from app.uploads import get_uploads, read_image
+from app.uploads import get_uploads, read_image, upload_dir
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
@@ -50,6 +50,19 @@ def owned_chat(db, chat_id: int, user: dict):
 @router.get("/me")
 def me(user: dict = Depends(current_user)):
     return user
+
+
+@router.delete("/me")
+def delete_account(request: Request, user: dict = Depends(current_user)):
+    """Erases the user and everything they own. The database cascades to their
+    chats, messages, memories, plugins and connectors; files on disk go by hand."""
+    with get_db() as db:
+        files = db.execute("SELECT id FROM uploads WHERE user_id = ?", (user["id"],)).fetchall()
+        db.execute("DELETE FROM users WHERE id = ?", (user["id"],))
+    for f in files:
+        (upload_dir() / f["id"]).unlink(missing_ok=True)
+    request.session.clear()
+    return {"ok": True}
 
 
 class UserSettings(BaseModel):

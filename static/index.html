@@ -11,6 +11,10 @@
     <aside class="sidebar" id="sidebar">
       <button class="new-chat" id="new-chat">+ New chat</button>
       <nav class="chat-list" id="chat-list"></nav>
+      <button class="nav-btn" id="open-plugins">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/></svg>
+        Plugins
+      </button>
       <div class="account">
         <img class="avatar" id="avatar" alt="" referrerpolicy="no-referrer">
         <span class="account-name" id="account-name"></span>
@@ -33,7 +37,7 @@
 
       <form class="composer" id="composer">
         <div class="pending" id="pending"></div>
-        <div class="composer-row">
+        <div class="composer-row" id="input-row">
           <button type="button" class="tool-btn" id="attach" aria-label="Attach files" title="Attach files">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>
           </button>
@@ -44,6 +48,13 @@
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1M12 18v4"/></svg>
           </button>
           <button type="submit" class="send" id="send" aria-label="Send">↑</button>
+        </div>
+        <!-- Shown instead of the row above while recording a voice message. -->
+        <div class="composer-row recorder" id="recorder" hidden>
+          <button type="button" class="tool-btn" id="record-cancel" aria-label="Cancel recording">✕</button>
+          <canvas class="bars" id="bars"></canvas>
+          <span class="record-time" id="record-time">0:00</span>
+          <button type="button" class="send" id="record-done" aria-label="Use recording">✓</button>
         </div>
       </form>
     </main>
@@ -72,11 +83,36 @@
 
     <footer>
       <button class="link-btn" id="logout">Log out</button>
+      <button class="link-btn danger" id="delete-account">Delete account</button>
+      <span class="legal-links small"><a href="/privacy" target="_blank">Privacy</a> · <a href="/terms" target="_blank">Terms</a></span>
     </footer>
   </dialog>
 
+  <dialog class="panel plugins" id="plugins">
+    <header class="settings-head">
+      <h2>Plugins</h2>
+      <button class="icon-btn" id="close-plugins" aria-label="Close">✕</button>
+    </header>
+    <p class="muted small">Switch on what Assistant may use. Actions like sending or deleting
+      still ask you first, unless you chose full permission in Settings.</p>
+    <div class="plugin-grid" id="plugin-grid"></div>
+
+    <h3>Custom connectors</h3>
+    <p class="muted small">Add any MCP server by its URL. Its tools always ask before running.</p>
+    <ul class="connector-list" id="connector-list"></ul>
+    <form class="connector-form" id="connector-form">
+      <input name="name" placeholder="Name, e.g. Linear" required maxlength="40">
+      <input name="url" type="url" placeholder="https://…/mcp" required>
+      <input name="token" type="password" placeholder="Access token (optional)" autocomplete="off">
+      <button type="submit">Add</button>
+      <p class="error small" id="connector-error" hidden></p>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" hidden></div>
+
   <script src="/static/vendor/marked.min.js"></script>
   <script src="/static/vendor/purify.min.js"></script>
-  <script src="/static/app.js"></script>
+  <script type="module" src="/static/js/main.js"></script>
 </body>
 </html>
