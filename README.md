@@ -54,6 +54,16 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
   machine is exposed. Only a hash of its token is stored, Disconnect revokes it
   at once, writes and commands need approval, and `--ask` adds a second,
   local yes/no in the terminal.
+- **Screen control** (sway and macOS) through the same bridge: screenshots,
+  clicks, typing, keys and scrolling. Positions are 0-1000 across and down the
+  screenshot, which is how the vision model answers by itself (measured: within
+  about 1% of the true centre), so screen size and Retina scaling never matter.
+  Every action replies with a fresh screenshot, and only the newest stays in the
+  model's context. If the model tries to act without having looked, it's shown
+  the screen instead, *before* anyone is asked to approve a blind click.
+  `--no-screen` keeps the screen off limits. A **mini window** keeps the chat
+  beside your apps; in sway, float it with
+  `for_window [title="^Assistant mini$"] floating enable, sticky enable`.
 - **Safe web reading.** `open_page` refuses localhost and private-network
   addresses, including through redirects, so the server can't be turned
   against its own network.
@@ -76,7 +86,7 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
 - [x] Night page: a Cloudflare Worker game while the server sleeps (`night/`)
 - [ ] Phase 5: reminders
 - [x] Bridge to your own computer: files and commands (Linux, macOS)
-- [ ] Bridge: screen control, with the chat pinned beside it
+- [x] Bridge: screen control (sway, macOS), with a mini chat window beside it
 
 ## Run it locally
 

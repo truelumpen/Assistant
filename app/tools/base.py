@@ -1,7 +1,15 @@
 """What a tool is: a plain async function plus the description the model reads."""
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class Seen:
+    """A tool result the model should look at, not only read: text plus images
+    (base64 JPEG or PNG), e.g. a screenshot of the user's screen."""
+    text: str
+    images: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -9,13 +17,16 @@ class Tool:
     name: str
     description: str
     parameters: dict  # JSON Schema for the arguments
-    run: Callable[..., Awaitable[str]]  # run(user, **args) -> text for the model
+    run: Callable[..., Awaitable[str | Seen]]  # run(user, **args) -> what the model gets back
     label: Callable[[dict], str]  # what the user sees, e.g. "Searching the web for …"
     # Risky tools act on the world (send, delete, run). In "ask first" mode the
     # user must approve each call before it runs.
     risky: bool = False
     # Tools that act in the user's cloud computer browser: the chat opens the live view.
     shows_computer: bool = False
+    # An optional check that runs before approval: before(user, args). If it
+    # returns something, the model gets that instead and the tool doesn't run.
+    before: Callable[[dict, dict], Awaitable[str | Seen | None]] | None = None
 
     def schema(self) -> dict:
         """The format Ollama expects in the `tools` list."""

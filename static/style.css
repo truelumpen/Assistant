@@ -332,3 +332,15 @@ body.computer-open .chat { flex: 1; }
   content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 8px; vertical-align: -1px;
   border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--muted); animation: spin 0.8s linear infinite;
 }
+
+/* A screenshot the assistant took of the user's screen, under its step. */
+.step-shot img {
+  display: block; max-width: min(360px, 100%); margin: 2px 0 6px 24px;
+  border: 1px solid var(--border); border-radius: 8px;
+}
+
+/* ---------- Mini window (?mini): just the chat, narrow ---------- */
+body.mini .sidebar, body.mini .scrim, body.mini #menu { display: none; }
+body.mini .topbar { display: flex; }
+body.mini .messages { padding: 16px 12px; }
+body.mini .composer { margin: 0 8px 8px; }

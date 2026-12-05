@@ -15,18 +15,21 @@ computer has to be reachable from the internet.
 
 import asyncio
 import hashlib
+import re
 import secrets
 import time
 from dataclasses import dataclass, field
 
+from app import llm
 from app.config import settings
 from app.plugins import store
-from app.tools.base import Tool
+from app.tools.base import Seen, Tool
 
 PLUGIN_ID = "device"
 PAIR_TTL = 600     # seconds a pairing code stays valid
 POLL_WAIT = 25     # how long one "anything for me?" request waits
 ONLINE_GRACE = 40  # a bridge that asked this recently counts as connected
+RECONNECT_WAIT = 20  # after a server restart the bridge needs a moment to come back
 
 _codes: dict[str, tuple[int, float]] = {}  # pairing code -> (user id, expiry time)
 
@@ -109,8 +112,18 @@ def finish_job(user_id: int, job_id: str, result: dict) -> bool:
     return True
 
 
+async def wait_online(user_id: int) -> bool:
+    """True once the bridge is connected, waiting briefly for it if it isn't yet."""
+    deadline = time.time() + RECONNECT_WAIT
+    while not is_online(user_id):
+        if time.time() > deadline:
+            return False
+        await asyncio.sleep(0.5)
+    return True
+
+
 async def run_job(user: dict, job: dict, timeout: float = 150) -> dict:
-    if not is_online(user["id"]):
+    if not await wait_online(user["id"]):
         raise RuntimeError(
             "The user's computer isn't connected. Ask them to start the bridge "
             "(python3 assistant-bridge.py) in a terminal."
@@ -151,7 +164,68 @@ async def device_write_file(user: dict, path: str, content: str) -> str:
     return (await run_job(user, {"type": "write", "path": path, "content": content}))["output"]
 
 
+SCREEN_FRESH = 120  # seconds a screenshot counts as "what's on screen now"
+_last_look: dict[int, float] = {}  # user id -> when the model last saw their screen
+
+
+async def _screen(user: dict, action: str, **details) -> Seen:
+    if not await llm.supports_vision():
+        raise RuntimeError("The current model can't see images, so it can't use the screen.")
+    result = await run_job(user, {"type": "screen", "action": action, **details})
+    _last_look[user["id"]] = time.time()  # every action replies with a fresh screenshot
+    return Seen(result["output"], [result["image"]] if result.get("image") else [])
+
+
+async def device_screenshot(user: dict) -> Seen:
+    return await _screen(user, "screenshot")
+
+
+async def look_first(user: dict, args: dict) -> Seen | None:
+    """Runs before a screen action is approved. Screenshots aren't kept with the
+    chat, so in a new message the model only remembers its own words about the
+    screen: acting on that is guessing. If it hasn't looked lately, it gets a
+    screenshot instead of the action, and nobody approves a blind click."""
+    if time.time() - _last_look.get(user["id"], 0) <= SCREEN_FRESH:
+        return None
+    shot = await device_screenshot(user)
+    return Seen(
+        "Nothing was done yet: you hadn't seen the screen. Here it is now. "
+        "Call the tool again with positions taken from this screenshot.",
+        shot.images,
+    )
+
+
+def spot(value) -> int:
+    """A screen position from the model, made safe: 0-1000. Small models sometimes
+    send "750", or a range like [750, 839] (an element's edges): use its middle."""
+    numbers = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", str(value))]
+    if not numbers:
+        raise ValueError(f"Positions must be numbers from 0 to 1000, not {value!r}.")
+    return round(min(1000, max(0, sum(numbers) / len(numbers))))
+
+
+async def device_click(user: dict, x, y, button: str = "left", double: bool = False) -> Seen:
+    button = "right" if button == "right" else "left"
+    return await _screen(user, "click", x=spot(x), y=spot(y), button=button, double=bool(double))
+
+
+async def device_scroll(user: dict, x=500, y=500, direction: str = "down") -> Seen:
+    direction = "up" if direction == "up" else "down"
+    return await _screen(user, "scroll", x=spot(x), y=spot(y), direction=direction)
+
+
+async def device_type(user: dict, text: str) -> Seen:
+    return await _screen(user, "type", text=text)
+
+
+async def device_key(user: dict, keys: str) -> Seen:
+    return await _screen(user, "key", keys=keys)
+
+
 PATH = {"type": "string", "description": "A path on the user's computer; ~ is their home folder"}
+# Vision models give positions this way natively, and it fits any screen size.
+SPOT = "The center of the target, 0-1000 across the latest screenshot (0 = left edge, 1000 = right edge)"
+SPOT_Y = "The center of the target, 0-1000 down the latest screenshot (0 = top, 1000 = bottom)"
 
 TOOLS = [
     Tool(
@@ -190,5 +264,69 @@ TOOLS = [
         run=device_write_file,
         label=lambda args: f"Writing {args.get('path', 'a file')} on your computer",
         risky=True,
+    ),
+    Tool(
+        name="device_screenshot",
+        description=(
+            "See the user's screen. Use it before clicking or typing on their computer, "
+            "and only when they ask you to do something there."
+        ),
+        parameters={"type": "object", "properties": {}},
+        run=device_screenshot,
+        label=lambda args: "Looking at your screen",
+    ),
+    Tool(
+        name="device_click",
+        description="Click the center of something on the user's screen. Returns a new screenshot.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "x": {"type": "integer", "description": SPOT},
+                "y": {"type": "integer", "description": SPOT_Y},
+                "button": {"type": "string", "enum": ["left", "right"]},
+                "double": {"type": "boolean", "description": "Double-click"},
+            },
+            "required": ["x", "y"],
+        },
+        run=device_click,
+        before=look_first,
+        label=lambda args: "Clicking on your screen",
+        risky=True,
+    ),
+    Tool(
+        name="device_type",
+        description="Type text into whatever is focused on the user's screen. Returns a new screenshot.",
+        parameters={"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+        run=device_type,
+        before=look_first,
+        label=lambda args: f"Typing “{args.get('text', '')[:40]}”",
+        risky=True,
+    ),
+    Tool(
+        name="device_key",
+        description=(
+            "Press a key or shortcut on the user's computer, e.g. 'enter', 'esc', 'ctrl+l', "
+            "'cmd+space'. Returns a new screenshot."
+        ),
+        parameters={"type": "object", "properties": {"keys": {"type": "string"}}, "required": ["keys"]},
+        run=device_key,
+        before=look_first,
+        label=lambda args: f"Pressing {args.get('keys', 'a key')}",
+        risky=True,
+    ),
+    Tool(
+        name="device_scroll",
+        description="Scroll at a spot on the user's screen. Returns a new screenshot.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "x": {"type": "integer", "description": SPOT},
+                "y": {"type": "integer", "description": SPOT_Y},
+                "direction": {"type": "string", "enum": ["up", "down"]},
+            },
+        },
+        run=device_scroll,
+        before=look_first,
+        label=lambda args: f"Scrolling {args.get('direction', 'down')}",
     ),
 ]

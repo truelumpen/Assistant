@@ -100,6 +100,23 @@ function describeArgs(args) {
     .join("\n");
 }
 
+// What the assistant saw on the user's screen, under the step that took it.
+// Shown live only; screenshots aren't kept with the chat.
+function addScreenshot(step, base64) {
+  const link = document.createElement("a");
+  link.className = "step-shot";
+  // A blob URL, not a data: URL: browsers refuse to open data: URLs in a new tab.
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  link.href = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+  link.target = "_blank";
+  const img = document.createElement("img");
+  img.src = link.href;
+  img.alt = "What the assistant saw";
+  link.append(img);
+  step.after(link);
+  scrollToBottom();
+}
+
 // A card asking the user to approve one action; resolves the server's wait.
 function addApproval(stepList, event) {
   const card = document.createElement("div");
@@ -183,6 +200,7 @@ export async function readStream(resp, { msg, stepList, bubble }, { onTitle, onC
         addApproval(stepList, event);
       } else if (event.type === "tool_end") {
         setStepStatus(step, event.status);
+        if (event.image) addScreenshot(step, event.image);
         setThinking(msg, true);  // the model reads the result next
       } else if (event.type === "done") {
         setThinking(msg, false);

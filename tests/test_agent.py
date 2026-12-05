@@ -191,3 +191,33 @@ def test_text_from_separate_rounds_gets_a_paragraph_break(client, alice, fake_mo
     chat = client.post("/api/chats").json()
     events = read_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Hi"}))
     assert "".join(e["text"] for e in events if e["type"] == "token") == "Let me check.\n\nDone."
+
+
+def test_only_the_newest_screenshot_stays_in_context():
+    from app.agent import keep_latest_images
+
+    messages = [
+        {"role": "user", "content": "Hi", "images": ["photo"]},  # the user's own image stays
+        {"role": "tool", "content": "first", "images": ["shot1"]},
+        {"role": "tool", "content": "second", "images": ["shot2"]},
+    ]
+    keep_latest_images(messages)
+    assert messages[0]["images"] == ["photo"]
+    assert "images" not in messages[1] and "older screenshot removed" in messages[1]["content"]
+    assert messages[2]["images"] == ["shot2"]
+
+
+def test_a_tools_screenshot_reaches_the_model_and_the_page(client, alice, fake_model, monkeypatch):
+    from app import agent
+    from app.tools.base import Seen, Tool
+
+    async def look(user):
+        return Seen("The screen.", ["c2NyZWVu"])
+
+    tool = Tool(name="look", description="", parameters={}, run=look, label=lambda a: "Looking")
+    monkeypatch.setattr(agent, "tools_for", lambda user: {"look": tool})
+    fake_model.rounds = [[{"name": "look", "arguments": {}}], ["I see it"]]
+    chat = client.post("/api/chats").json()
+    events = read_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Look"}))
+    assert {"type": "tool_end", "status": "done", "image": "c2NyZWVu"} in events
+    assert fake_model.seen[1][-1] == {"role": "tool", "tool_name": "look", "content": "The screen.", "images": ["c2NyZWVu"]}

@@ -113,7 +113,7 @@ PLUGINS: dict[str, Plugin] = {
         Plugin(
             id="device",
             name="My computer",
-            description="Runs commands and reads files on your own Linux or Mac, through a small bridge you start.",
+            description="Your own Linux or Mac, through a small bridge you start: files, commands, and your screen.",
             tools=device.TOOLS,
             link=lambda user_id: {"pair_command": device.pair_command(user_id)},
             detail=lambda user: (

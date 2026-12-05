@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator
 
 from app import approvals, llm
 from app.plugins.registry import tools_for
-from app.tools.base import Tool
+from app.tools.base import Seen, Tool
 
 log = logging.getLogger(__name__)
 
@@ -28,6 +28,7 @@ async def run_turn(user: dict, messages: list[dict]) -> AsyncIterator[dict]:
             text, calls = "", []
             if llm.gate.must_wait():
                 yield {"type": "queued"}
+            keep_latest_images(messages)
             try:
                 # The GPU slot is held only while the model generates, never while a tool
                 # runs or an approval waits, so one slow user can't block everyone else.
@@ -54,20 +55,36 @@ async def run_turn(user: dict, messages: list[dict]) -> AsyncIterator[dict]:
 
         for call in calls:
             name, args = call["name"], call.get("arguments") or {}
-            result = ""
+            result = {}
             async for event in run_tool(user, tools.get(name), name, args):
                 if event["type"] == "result":
-                    result = event["text"]
+                    result = event
                 else:
                     yield event
-            messages.append({"role": "tool", "tool_name": name, "content": result})
+            message = {"role": "tool", "tool_name": name, "content": result["text"]}
+            if result.get("images"):
+                message["images"] = result["images"]
+            messages.append(message)
 
     yield {"type": "token", "text": "\n\n_Stopped: that took too many steps._"}
 
 
+def keep_latest_images(messages: list[dict]) -> None:
+    """Screenshots are large: only the newest one stays in what the model reads,
+    so a long session on someone's screen doesn't overflow its context."""
+    seen_newest = False
+    for message in reversed(messages):
+        if message["role"] != "tool" or "images" not in message:
+            continue
+        if seen_newest:
+            del message["images"]
+            message["content"] += "\n(older screenshot removed)"
+        seen_newest = True
+
+
 async def run_tool(user: dict, tool: Tool | None, name: str, args: dict) -> AsyncIterator[dict]:
     """Runs one tool call, asking for approval first if needed.
-    Ends with a {"type": "result"} event holding the text for the model."""
+    Ends with a {"type": "result"} event holding what the model gets back."""
     if tool is None:
         yield {"type": "result", "text": f"Error: there is no tool called {name}."}
         return
@@ -75,20 +92,28 @@ async def run_tool(user: dict, tool: Tool | None, name: str, args: dict) -> Asyn
     label = tool.label(args)
     yield {"type": "tool_start", "label": label, "computer": tool.shows_computer}
 
-    if tool.risky and not user["full_access"]:
-        approval_id = approvals.open_request(user["id"])
-        yield {"type": "approval", "id": approval_id, "label": label, "args": args}
-        if not await approvals.wait(approval_id):
-            yield {"type": "tool_end", "status": "declined"}
-            yield {"type": "result", "text": "The user declined this action. Don't retry it."}
-            return
-
     try:
-        result = await tool.run(user, **args)
+        # A tool's own check, before anyone is asked to approve it. If it answers,
+        # that answer goes to the model and the tool doesn't run.
+        early = await tool.before(user, args) if tool.before else None
+        if early is None and tool.risky and not user["full_access"]:
+            approval_id = approvals.open_request(user["id"])
+            yield {"type": "approval", "id": approval_id, "label": label, "args": args}
+            if not await approvals.wait(approval_id):
+                yield {"type": "tool_end", "status": "declined"}
+                yield {"type": "result", "text": "The user declined this action. Don't retry it."}
+                return
+        result = early if early is not None else await tool.run(user, **args)
         status = "done"
     except Exception as exc:
         log.warning("Tool %s failed: %r", name, exc)
         result, status = f"Error: {exc}", "error"
 
-    yield {"type": "tool_end", "status": status}
-    yield {"type": "result", "text": result}
+    images = []
+    if isinstance(result, Seen):
+        result, images = result.text, result.images
+    end = {"type": "tool_end", "status": status}
+    if images:
+        end["image"] = images[-1]  # the chat shows the user what the assistant saw
+    yield end
+    yield {"type": "result", "text": result, "images": images}

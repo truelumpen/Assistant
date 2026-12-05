@@ -207,6 +207,7 @@ class JobResult(BaseModel):
     output: str = Field(default="", max_length=100_000)
     exit_code: int | None = None
     error: str | None = Field(default=None, max_length=2000)
+    image: str | None = Field(default=None, max_length=4_000_000)  # a base64 screenshot
 
 
 @router.post("/api/bridge/jobs/{job_id}")
