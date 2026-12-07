@@ -213,6 +213,43 @@ def list_chats(user: dict = Depends(current_user)):
     return [dict(r) for r in rows]
 
 
+SEARCH_RESULTS = 30
+SNIPPET = 90  # characters of text around the match
+
+
+@router.get("/search")
+def search_chats(q: str = "", user: dict = Depends(current_user)):
+    """The user's chats whose title or messages contain q, newest first, each with
+    a snippet of the text around the first match in its messages."""
+    q = q.strip()[:100]
+    if not q:
+        return []
+    like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    with get_db() as db:
+        rows = db.execute(
+            """SELECT c.id, c.title,
+                      (SELECT m.content FROM messages m WHERE m.chat_id = c.id
+                         AND m.content LIKE :like ESCAPE '\\' ORDER BY m.id LIMIT 1) AS text
+               FROM chats c
+               WHERE c.user_id = :user AND (c.title LIKE :like ESCAPE '\\' OR EXISTS (
+                   SELECT 1 FROM messages m WHERE m.chat_id = c.id AND m.content LIKE :like ESCAPE '\\'))
+               ORDER BY c.updated_at DESC, c.id DESC LIMIT :limit""",
+            {"like": like, "user": user["id"], "limit": SEARCH_RESULTS},
+        ).fetchall()
+    return [{"id": r["id"], "title": r["title"], "snippet": snippet(r["text"] or "", q)} for r in rows]
+
+
+def snippet(text: str, q: str) -> str:
+    """About SNIPPET characters of text around the first match, on one line."""
+    text = " ".join(text.split())
+    at = text.lower().find(q.lower())
+    if at < 0:
+        return text[:SNIPPET]
+    start = max(0, at - SNIPPET // 3)
+    end = min(len(text), start + SNIPPET)
+    return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
+
+
 @router.post("/chats")
 def create_chat(user: dict = Depends(current_user)):
     with get_db() as db:

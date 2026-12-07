@@ -6,7 +6,7 @@ export const els = {
   sidebar: $("sidebar"), scrim: $("scrim"), menu: $("menu"),
   chatList: $("chat-list"), newChat: $("new-chat"),
   avatar: $("avatar"), accountName: $("account-name"), logout: $("logout"),
-  settings: $("settings"), openSettings: $("open-settings"), closeSettings: $("close-settings"),
+  settings: $("settings"), collapse: $("collapse"), search: $("search"), searchBox: $("search-box"), popOut: $("pop-out"), openSettings: $("open-settings"), closeSettings: $("close-settings"),
   memoryList: $("memory-list"), deleteAccount: $("delete-account"),
   defaultPrompt: $("default-prompt"), promptSaved: $("prompt-saved"), taskList: $("task-list"), notify: $("notify"),
   pair: $("pair"), pairCommand: $("pair-command"), copyPair: $("copy-pair"), closePair: $("close-pair"),

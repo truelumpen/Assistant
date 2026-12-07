@@ -181,3 +181,22 @@ def test_fact_questions_carry_a_look_it_up_note_for_the_model_only(client, alice
 
     client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Write merge sort"})
     assert "Note from the app" not in fake_model.seen[-1][-1]["content"]
+
+
+def test_search_finds_chats_by_title_and_message_text(client, alice, fake_model):
+    first = client.post("/api/chats").json()
+    client.post(f"/api/chats/{first['id']}/messages", json={"content": "Plan a trip to Palo Alto"})
+    other = client.post("/api/chats").json()
+    client.post(f"/api/chats/{other['id']}/messages", json={"content": "Hi"})
+
+    found = client.get("/api/search", params={"q": "palo alto"}).json()
+    assert [c["id"] for c in found] == [first["id"]]
+    assert "Palo Alto" in found[0]["snippet"]
+    assert client.get("/api/search", params={"q": "%"}).json() == []  # a wildcard is just a character
+    assert client.get("/api/search", params={"q": ""}).json() == []
+
+    # Nobody else's chats.
+    from tests.conftest import make_user
+    bob = make_user("bob")
+    app.dependency_overrides[current_user] = lambda: bob
+    assert client.get("/api/search", params={"q": "palo"}).json() == []

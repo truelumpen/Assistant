@@ -5,6 +5,9 @@ import { addMessage, clearMessages } from "./messages.js";
 import { els, state } from "./state.js";
 
 export function renderChatList() {
+  const current = state.chats.find((c) => c.id === state.currentId);
+  els.title.textContent = current?.title || "Assistant";
+  if (els.search.value.trim()) return; // search results stay until the search is cleared
   els.chatList.replaceChildren(
     ...state.chats.map((chat) => {
       const item = document.createElement("div");
@@ -25,8 +28,6 @@ export function renderChatList() {
       return item;
     })
   );
-  const current = state.chats.find((c) => c.id === state.currentId);
-  els.title.textContent = current?.title || "Assistant";
 }
 
 export async function loadChats() {
@@ -36,6 +37,7 @@ export async function loadChats() {
 
 export async function openChat(id) {
   if (state.replying) return;
+  els.search.value = "";
   state.currentId = id;
   renderChatList();
   closeSidebar();
@@ -87,3 +89,94 @@ export function closeSidebar() {
 els.menu.onclick = () => els.sidebar.classList.add("open");
 els.scrim.onclick = closeSidebar;
 els.newChat.onclick = newChat;
+
+// ---------- Search ----------
+// Titles and message text, on the server; results replace the list until cleared.
+
+let searchTimer;
+let searchSeq = 0;
+
+els.search.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(runSearch, 250);
+});
+els.search.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    els.search.value = "";
+    renderChatList();
+  }
+});
+
+async function runSearch() {
+  const q = els.search.value.trim();
+  if (!q) return renderChatList();
+  const seq = ++searchSeq;
+  const results = await (await api(`/api/search?q=${encodeURIComponent(q)}`)).json();
+  if (seq !== searchSeq || els.search.value.trim() !== q) return; // a newer search is on its way
+  if (!results.length) {
+    const none = document.createElement("p");
+    none.className = "search-none";
+    none.textContent = "No chats found.";
+    return els.chatList.replaceChildren(none);
+  }
+  els.chatList.replaceChildren(...results.map((r) => searchHit(r, q)));
+}
+
+function searchHit(result, q) {
+  const item = document.createElement("div");
+  item.className = "chat-item search-hit" + (result.id === state.currentId ? " active" : "");
+  const open = document.createElement("button");
+  open.className = "open";
+  open.onclick = () => openChat(result.id);
+  const title = document.createElement("span");
+  title.className = "hit-title";
+  title.append(...highlight(result.title || "New chat", q));
+  open.append(title);
+  if (result.snippet) {
+    const text = document.createElement("span");
+    text.className = "hit-text";
+    text.append(...highlight(result.snippet, q));
+    open.append(text);
+  }
+  item.append(open);
+  return item;
+}
+
+// Text nodes with each match in a <mark>: built from nodes, never HTML, so chat text can't inject markup.
+function highlight(text, q) {
+  const parts = [];
+  const lower = text.toLowerCase();
+  const needle = q.toLowerCase();
+  let from = 0;
+  for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, from)) {
+    parts.push(document.createTextNode(text.slice(from, at)));
+    const mark = document.createElement("mark");
+    mark.textContent = text.slice(at, at + q.length);
+    parts.push(mark);
+    from = at + q.length;
+  }
+  parts.push(document.createTextNode(text.slice(from)));
+  return parts;
+}
+
+// ---------- Collapsing (wide screens) ----------
+
+const layout = document.querySelector(".layout");
+
+function setCollapsed(collapsed) {
+  layout.classList.toggle("collapsed", collapsed);
+  const label = collapsed ? "Open sidebar" : "Close sidebar";
+  els.collapse.setAttribute("aria-label", label);
+  els.collapse.title = label;
+  localStorage.setItem("sidebar", collapsed ? "collapsed" : "open");
+}
+
+setCollapsed(localStorage.getItem("sidebar") === "collapsed");
+els.collapse.onclick = () => setCollapsed(!layout.classList.contains("collapsed"));
+// The search icon on the rail opens the sidebar, ready to type.
+els.searchBox.addEventListener("click", () => {
+  if (layout.classList.contains("collapsed")) {
+    setCollapsed(false);
+    els.search.focus();
+  }
+});

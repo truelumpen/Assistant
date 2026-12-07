@@ -54,15 +54,44 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .layout { display: flex; height: 100dvh; }
 
 .sidebar {
-  width: 260px; flex-shrink: 0; display: flex; flex-direction: column;
-  background: var(--panel); border-right: 1px solid var(--border); padding: 12px;
+  width: 260px; flex-shrink: 0; display: flex; flex-direction: column; gap: 2px;
+  background: var(--panel); border-right: 1px solid var(--border); padding: 10px;
+  transition: width 0.15s ease;
 }
-.new-chat {
-  padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px;
-  background: var(--bg); text-align: left; font-weight: 500;
+.side-top { display: flex; justify-content: flex-end; margin-bottom: 6px; }
+/* An icon button; "wide" ones carry a label, hidden when the sidebar is collapsed. */
+.side-btn {
+  display: flex; align-items: center; gap: 10px; padding: 8px; border: 0; border-radius: 10px;
+  background: none; color: var(--text); font: inherit; font-size: 0.92rem; cursor: pointer; white-space: nowrap;
 }
-.new-chat:hover { border-color: var(--border-hover); }
-.chat-list { flex: 1; overflow-y: auto; margin: 12px 0; display: flex; flex-direction: column; gap: 2px; }
+.side-btn svg { flex-shrink: 0; color: var(--muted); }
+.side-btn:hover { background: var(--border); }
+.side-btn.wide { width: 100%; }
+.search { cursor: text; }
+.search input {
+  flex: 1; min-width: 0; border: 0; background: none; outline: none; padding: 0;
+  font: inherit; color: var(--text);
+}
+.search:focus-within { background: var(--bg); box-shadow: inset 0 0 0 1px var(--border-hover); }
+.search-hit .open { display: flex; flex-direction: column; gap: 2px; white-space: normal; }
+.search-hit .hit-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.search-hit .hit-text { color: var(--muted); font-size: 0.82rem; line-height: 1.35; }
+.search-hit mark { background: none; color: var(--text); font-weight: 600; }
+.search-none { padding: 8px 10px; color: var(--muted); font-size: 0.9rem; }
+
+/* Collapsed: a narrow rail of icons (wide screens; phones have the drawer). */
+@media (min-width: 761px) {
+  .layout.collapsed .sidebar { width: 58px; }
+  .layout.collapsed .side-top { justify-content: center; }
+  .layout.collapsed .side-btn span, .layout.collapsed .search input,
+  .layout.collapsed .chat-list, .layout.collapsed .account-name, .layout.collapsed .avatar { display: none; }
+  .layout.collapsed .search { cursor: pointer; }
+  .layout.collapsed .account { flex: 1; align-items: flex-end; justify-content: center; border-top: 0; }
+}
+
+.chat { position: relative; }
+.pop-out { position: absolute; top: 10px; right: 12px; z-index: 5; }
+.chat-list { flex: 1; overflow-y: auto; margin: 8px 0; display: flex; flex-direction: column; gap: 2px; }
 .chat-item {
   display: flex; align-items: center; border-radius: 10px; padding: 0 4px 0 10px;
 }
@@ -76,7 +105,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .chat-item:hover .delete, .chat-item.active .delete { visibility: visible; }
 
-.account { display: flex; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+.account { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
 .avatar { width: 28px; height: 28px; border-radius: 50%; background: var(--border); }
 .account-name { flex: 1; min-width: 0; font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .link-btn { border: 0; background: none; color: var(--muted); font-size: 0.85rem; }
@@ -360,6 +389,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     transform: translateX(-100%); transition: transform 0.2s ease;
   }
   .sidebar.open { transform: none; }
+  .side-top, .pop-out { display: none !important; }
   .scrim { position: fixed; inset: 0; z-index: 10; background: var(--shade); display: none; }
   .sidebar.open + .scrim { display: block; }
   .messages { padding: 16px 12px; }
@@ -423,7 +453,7 @@ body.computer-open .chat { flex: 1; }
 }
 
 /* ---------- Mini window (?mini): just the chat, narrow ---------- */
-body.mini .sidebar, body.mini .scrim, body.mini #menu { display: none; }
+body.mini .sidebar, body.mini .scrim, body.mini #menu, body.mini .pop-out { display: none; }
 body.mini .topbar { display: flex; }
 body.mini .messages { padding: 16px 12px; }
 body.mini .composer { margin: 0 8px 8px; }
