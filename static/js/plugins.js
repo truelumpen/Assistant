@@ -7,6 +7,7 @@ import { els } from "./state.js";
 // Line icons (inner SVG paths, 24x24 grid) for Assistant's own plugins.
 const ICONS = {
   web: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  tasks: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M5 3 2 6M19 3l3 3"/>',
   memory: '<path d="M12 3a6 6 0 0 0-4 10.5V17h8v-3.5A6 6 0 0 0 12 3z"/><path d="M9 21h6"/>',
   computer: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M7 8h4M7 11h7"/><path d="M8 20h8M12 16v4"/>',
   device: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 8l3 2.5L8 13M13 13h3"/><path d="M6 20h12"/>',

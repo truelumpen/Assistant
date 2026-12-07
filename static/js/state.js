@@ -8,6 +8,7 @@ export const els = {
   avatar: $("avatar"), accountName: $("account-name"), logout: $("logout"),
   settings: $("settings"), openSettings: $("open-settings"), closeSettings: $("close-settings"),
   memoryList: $("memory-list"), deleteAccount: $("delete-account"),
+  defaultPrompt: $("default-prompt"), promptSaved: $("prompt-saved"), taskList: $("task-list"), notify: $("notify"),
   popOut: $("pop-out"),
   pair: $("pair"), pairCommand: $("pair-command"), copyPair: $("copy-pair"), closePair: $("close-pair"),
   title: $("chat-title"), messages: $("messages"), empty: $("empty"),

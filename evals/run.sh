@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Runs the evals inside the app container and saves the table to evals/results.md.
-# Usage: ./evals/run.sh [group ...]   groups: length tools plugins computer
+# Usage: ./evals/run.sh [group ...]   groups: length tools plugins tasks computer
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # A throwaway database inside the container, removed afterwards.
-docker compose exec -T -e DATA_DIR=/tmp/evals app python -m evals.run "$@" </dev/null > evals/results.md
+docker compose exec -T -e DATA_DIR=/tmp/evals -e SCHEDULER=false app python -m evals.run "$@" </dev/null > evals/results.md
 docker compose exec -T app rm -rf /tmp/evals </dev/null
 # The purchase eval signs up a fresh eval-* user on Buysen each run: remove them and their purchases.
 docker exec -i buysen python - <<'PY' || echo "Buysen eval users not removed" >&2

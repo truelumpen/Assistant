@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 
 from app.config import settings
 from app.plugins import computer, connectors, device, github, google, maps, notion, store, telegram
-from app.tools import memory, web
+from app.tools import memory, tasks, web
 from app.tools.base import Tool
 
 
@@ -53,6 +53,13 @@ PLUGINS: dict[str, Plugin] = {
             name="Memory",
             description="Remembers what you tell it about yourself, across chats.",
             tools=memory.TOOLS,
+            default_on=True,
+        ),
+        Plugin(
+            id="tasks",
+            name="Scheduled tasks",
+            description="Reminders and tasks it runs later on its own, at the time you say.",
+            tools=tasks.TOOLS,
             default_on=True,
         ),
         Plugin(

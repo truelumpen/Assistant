@@ -4,7 +4,7 @@ import asyncio
 import base64
 import json
 import logging
-from datetime import date
+from zoneinfo import available_timezones
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -16,6 +16,7 @@ from app.config import settings
 from app.db import get_db
 from app.plugins import computer
 from app.plugins.registry import switched_off
+from app.tools import tasks
 from app.tools.memory import recall
 from app.uploads import delete_files, get_uploads, read_image, save_file, upload_dir
 
@@ -45,10 +46,15 @@ ANSWER_LENGTH = (
 )
 
 
+SCHEDULED = "⏰ Scheduled task, due now:"
+
+
 def system_prompt(user: dict) -> str:
+    now = tasks.now_for(user)
     prompt = (
         "You are Assistant, a helpful personal AI assistant. "
-        f"The user's name is {user['name']}. Today is {date.today():%A, %d %B %Y}.\n\n"
+        f"The user's name is {user['name']}. It's now {now:%A, %d %B %Y, %H:%M} in their timezone "
+        f"({now.tzinfo}).\n\n"
         + ANSWER_LENGTH +
         "Use your tools when they help: search the web for anything current or uncertain "
         "and cite the links you used. When the user shares a lasting fact about "
@@ -62,12 +68,18 @@ def system_prompt(user: dict) -> str:
         "- Your cloud computer (browser_ tools, run_command) is your own machine in the cloud. The user's "
         "own computer and files are only reachable with the device_ tools.\n"
         "- Something is done only when a tool did it and succeeded. Never say you did something you "
-        "haven't done with a tool. After an important step, like a purchase, check the page shows it worked."
+        "haven't done with a tool. After an important step, like a purchase, check the page shows it worked.\n"
+        "- To remind the user or do something later, use schedule_task. A message starting with "
+        f"{SCHEDULED} is a task the user scheduled earlier that is due now: do it now and don't schedule it "
+        "again. For a reminder, just remind them in one short sentence."
     )
     if off := switched_off(user):
         # Their tools answer "switched off" (see registry); naming them here also
         # keeps the model from using its cloud computer as the user's computer.
         prompt += "\n\nSwitched off by the user: " + ", ".join(p["name"] for p in off) + "."
+    if own := (user.get("default_prompt") or "").strip():
+        prompt += "\n\nThe user's own instructions for every chat (the current message wins if they differ):\n"
+        prompt += own
     if facts := recall(user["id"]):
         prompt += "\n\nWhat you remember about the user (id: fact):\n"
         prompt += "\n".join(f"- {m['id']}: {m['fact']}" for m in facts)
@@ -111,14 +123,36 @@ async def delete_account(request: Request, user: dict = Depends(current_user)):
 
 
 class UserSettings(BaseModel):
-    full_access: bool
+    full_access: bool | None = None
+    default_prompt: str | None = Field(default=None, max_length=2000)
+    timezone: str | None = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def known_timezone(self):
+        if self.timezone is not None and self.timezone not in available_timezones():
+            raise ValueError("Unknown timezone")
+        return self
 
 
 @router.put("/settings")
 def update_settings(body: UserSettings, user: dict = Depends(current_user)):
+    changes = body.model_dump(exclude_none=True)  # only what was sent
     with get_db() as db:
-        db.execute("UPDATE users SET full_access = ? WHERE id = ?", (body.full_access, user["id"]))
-    return body
+        for column, value in changes.items():  # column names come from the model above, not the client
+            db.execute(f"UPDATE users SET {column} = ? WHERE id = ?", (value, user["id"]))
+    return changes
+
+
+@router.get("/tasks")
+def list_tasks(user: dict = Depends(current_user)):
+    return tasks.user_tasks(user)
+
+
+@router.delete("/tasks/{task_id}")
+def cancel_task(task_id: int, user: dict = Depends(current_user)):
+    if not tasks.cancel(user, task_id):
+        raise HTTPException(status_code=404, detail="Task not found")
+    return {"ok": True}
 
 
 @router.get("/memories")
@@ -335,18 +369,7 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
                 if event is None:
                     yield ": still working\n\n"  # an SSE comment: keeps the connection open
                     continue
-                if event["type"] == "token":
-                    reply += event["text"]
-                elif event["type"] == "tool_start":
-                    steps.append({"label": event["label"], "status": "running"})
-                elif event["type"] == "tool_end":
-                    steps[-1]["status"] = event["status"]
-                    if "card" in event:
-                        steps[-1]["card"] = event["card"]
-                    if event.get("keep"):
-                        steps[-1]["image"] = save_file(
-                            user["id"], "screenshot.jpg", "image", "image/jpeg", base64.b64decode(event["image"])
-                        )
+                reply += record(user, event, steps)
                 yield sse(event)
             yield sse({"type": "done", "title": title})
         except llm.ModelOutputError:
@@ -357,13 +380,35 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
             yield sse({"type": "error", "message": "The model is unreachable right now."})
         finally:
             # Runs even if the user closes the tab mid-reply: keep what was generated.
-            if reply or steps:
-                with get_db() as db:
-                    trace = make_trace(history[turn_start:]) if steps else None
-                    db.execute(
-                        "INSERT INTO messages (chat_id, role, content, steps, trace) "
-                        "VALUES (?, 'assistant', ?, ?, ?)",
-                        (chat_id, reply, json.dumps(steps) if steps else None, json.dumps(trace) if trace else None),
-                    )
+            save_reply(chat_id, reply, steps, history[turn_start:])
 
     return StreamingResponse(events(), media_type="text/event-stream")
+
+
+def record(user: dict, event: dict, steps: list[dict]) -> str:
+    """Notes one agent event in the reply's step list; returns the text it adds to the reply."""
+    if event["type"] == "token":
+        return event["text"]
+    if event["type"] == "tool_start":
+        steps.append({"label": event["label"], "status": "running"})
+    elif event["type"] == "tool_end":
+        steps[-1]["status"] = event["status"]
+        if "card" in event:
+            steps[-1]["card"] = event["card"]
+        if event.get("keep"):
+            steps[-1]["image"] = save_file(
+                user["id"], "screenshot.jpg", "image", "image/jpeg", base64.b64decode(event["image"])
+            )
+    return ""
+
+
+def save_reply(chat_id: int, reply: str, steps: list[dict], turn: list[dict]) -> None:
+    """Stores the assistant's reply, if there's anything to keep."""
+    if not (reply or steps):
+        return
+    trace = make_trace(turn) if steps else None
+    with get_db() as db:
+        db.execute(
+            "INSERT INTO messages (chat_id, role, content, steps, trace) VALUES (?, 'assistant', ?, ?, ?)",
+            (chat_id, reply, json.dumps(steps) if steps else None, json.dumps(trace) if trace else None),
+        )

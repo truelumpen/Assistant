@@ -1,0 +1,105 @@
+"""Runs scheduled tasks when they're due.
+
+A loop in the web app checks every CHECK_EVERY seconds. Each due task is
+claimed first (deleted, or moved to its next time if it repeats), so a crash
+or restart mid-run never runs it twice. Then it runs like a message from the
+user, in a new chat, with no one there to approve risky actions. The reply
+also goes to Telegram if the user connected it.
+
+The server is off at night: tasks that came due meanwhile run as soon as it
+starts again, and the assistant is told how late it is.
+"""
+
+import asyncio
+import logging
+from datetime import UTC, datetime, timedelta
+
+from app import agent
+from app.auth import load_user
+from app.chat import SCHEDULED, record, save_reply, system_prompt
+from app.db import get_db
+from app.plugins import store, telegram
+from app.plugins.registry import PLUGINS, is_enabled, status
+from app.tools.tasks import describe, from_stored, next_run, to_stored
+
+log = logging.getLogger(__name__)
+CHECK_EVERY = 30  # seconds
+LATE = timedelta(minutes=10)  # later than this, the assistant mentions it
+
+
+def claim_due(now: datetime) -> list[dict]:
+    """The tasks due by `now`, each taken off the schedule (or moved to its next time)."""
+    with get_db() as db:
+        due = db.execute("SELECT * FROM tasks WHERE run_at <= ? ORDER BY run_at", (to_stored(now),))
+        rows = [dict(r) for r in due]
+        for row in rows:
+            if row["repeat"]:
+                user = {"timezone": user_timezone(db, row["user_id"])}
+                later = next_run(from_stored(row["run_at"]), row["repeat"], user, now)
+                db.execute("UPDATE tasks SET run_at = ? WHERE id = ?", (to_stored(later), row["id"]))
+            else:
+                db.execute("DELETE FROM tasks WHERE id = ?", (row["id"],))
+    return rows
+
+
+def user_timezone(db, user_id: int) -> str:
+    row = db.execute("SELECT timezone FROM users WHERE id = ?", (user_id,)).fetchone()
+    return row["timezone"] if row else "UTC"
+
+
+async def run_task(row: dict, now: datetime) -> int | None:
+    """Runs one task in a new chat. Returns the chat's id."""
+    user = load_user(row["user_id"])
+    if user is None:
+        return None
+    due = from_stored(row["run_at"])
+    message = f"{SCHEDULED} {row['task']}"
+    if now - due > LATE:
+        message += f"\n(It was due {describe(due, user)}; the server was off, so it runs late.)"
+    history = [{"role": "system", "content": system_prompt(user)}, {"role": "user", "content": message}]
+    reply, steps = "", []
+    try:
+        async for event in agent.run_turn(user, history, unattended=True):
+            reply += record(user, event, steps)
+    except Exception:
+        log.exception("Scheduled task %s failed", row["id"])
+        reply = reply or "I couldn't do this scheduled task: the model was unreachable."
+    # The chat appears only now, finished, so the page's "new chat" notice shows the answer.
+    with get_db() as db:
+        chat_id = db.execute(
+            "INSERT INTO chats (user_id, title) VALUES (?, ?) RETURNING id",
+            (user["id"], f"⏰ {row['task']}"[:60]),
+        ).fetchone()["id"]
+        db.execute("INSERT INTO messages (chat_id, role, content) VALUES (?, 'user', ?)", (chat_id, message))
+    save_reply(chat_id, reply, steps, history[2:])
+    await tell_on_telegram(user, reply)
+    return chat_id
+
+
+async def tell_on_telegram(user: dict, reply: str) -> None:
+    """Sends the reply to Telegram too, if the user connected it and has it switched on."""
+    plugin = PLUGINS["telegram"]
+    saved = store.states(user["id"]).get("telegram")
+    if not (status(plugin, user, saved) == "ready" and is_enabled(plugin, saved) and reply.strip()):
+        return
+    creds = store.credentials(user["id"], "telegram")
+    if creds:
+        try:
+            await telegram.send(creds["chat_id"], reply[:4000])
+        except Exception:
+            log.exception("Couldn't send a scheduled reply to Telegram")
+
+
+async def run_due(now: datetime | None = None) -> None:
+    now = now or datetime.now(UTC)
+    for row in claim_due(now):  # one at a time: there's one GPU anyway
+        await run_task(row, now)
+
+
+async def run_forever() -> None:
+    while True:
+        try:
+            await run_due()
+        except Exception:
+            log.exception("Scheduler round failed")
+        await asyncio.sleep(CHECK_EVERY)

@@ -56,14 +56,20 @@ def logout(request: Request):
     return {"ok": True}
 
 
+def load_user(user_id: int) -> dict | None:
+    """The user as the rest of the app sees them, or None if there's no such user."""
+    with get_db() as db:
+        row = db.execute(
+            "SELECT id, email, name, picture, full_access, default_prompt, timezone "
+            "FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
 def current_user(request: Request) -> dict:
     """FastAPI dependency: the logged-in user, or 401."""
     user_id = request.session.get("user_id")
-    if user_id is not None:
-        with get_db() as db:
-            row = db.execute(
-                "SELECT id, email, name, picture, full_access FROM users WHERE id = ?", (user_id,)
-            ).fetchone()
-        if row:
-            return dict(row)
+    if user_id is not None and (user := load_user(user_id)):
+        return user
     raise HTTPException(status_code=401, detail="Not logged in")

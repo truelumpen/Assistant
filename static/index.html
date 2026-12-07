@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <title>Assistant</title>
+  <!-- The saved theme, before anything paints, so a dark page never flashes white. -->
+  <script>document.documentElement.dataset.theme = localStorage.getItem("theme") || "system";</script>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -96,6 +98,31 @@
       <div class="segmented" role="radiogroup">
         <label><input type="radio" name="access" value="ask"> Ask me first</label>
         <label><input type="radio" name="access" value="full"> Full permission</label>
+      </div>
+    </section>
+
+    <section>
+      <h3>Default prompt</h3>
+      <p class="muted small">Instructions for every chat, e.g. how you like answers or what to call you.</p>
+      <textarea class="default-prompt" id="default-prompt" rows="4" maxlength="2000"
+                placeholder="Answer in British English. Keep code examples in Python."></textarea>
+      <p class="muted small saved-note" id="prompt-saved" hidden>Saved</p>
+    </section>
+
+    <section>
+      <h3>Scheduled tasks</h3>
+      <p class="muted small">Reminders and jobs the assistant runs on its own. Ask in a chat, e.g. "remind me tomorrow at 5 pm".
+        Each one opens a new chat when it runs.</p>
+      <ul class="memory-list" id="task-list"></ul>
+      <button class="link-btn" id="notify" hidden>Notify me in this browser</button>
+    </section>
+
+    <section>
+      <h3>Theme</h3>
+      <div class="segmented" role="radiogroup">
+        <label><input type="radio" name="theme" value="system"> System</label>
+        <label><input type="radio" name="theme" value="light"> Light</label>
+        <label><input type="radio" name="theme" value="dark"> Dark</label>
       </div>
     </section>
 

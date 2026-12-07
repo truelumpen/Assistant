@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     # Calendar, Gmail and Drive stay hidden until the Google app is published:
     # before that, Google blocks everyone who isn't a test user.
     google_published: bool = False
+    scheduler: bool = True  # run scheduled tasks (off in tests)
 
     # Maps Embed key. It's visible in the page, so restrict it to this site in Google Cloud.
     google_maps_key: str = ""

@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import auth, chat, uploads, voice
+from app import auth, chat, scheduler, uploads, voice
 from app.config import settings
 from app.db import init_db
 from app.plugins import routes as plugin_routes
@@ -35,9 +35,12 @@ async def lifespan(app: FastAPI):
     init_db()
     # The Telegram bot listens for "/start <code>" messages that link accounts.
     poller = asyncio.create_task(telegram.poll_forever()) if settings.telegram_bot_token else None
+    # Scheduled tasks; tests and evals run without it (SCHEDULER=false).
+    runner = asyncio.create_task(scheduler.run_forever()) if settings.scheduler else None
     yield
-    if poller:
-        poller.cancel()
+    for task in (poller, runner):
+        if task:
+            task.cancel()
 
 
 app = FastAPI(title="Assistant", lifespan=lifespan)

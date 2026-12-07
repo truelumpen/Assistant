@@ -1,0 +1,126 @@
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+from app import agent, scheduler
+from app.auth import current_user, load_user
+from app.chat import SCHEDULED
+from app.db import get_db
+from app.main import app
+from app.tools import tasks
+
+
+def relogin(user_id: int) -> dict:
+    """Serves the user's saved settings to the next requests (the fixture's copy is a snapshot)."""
+    user = load_user(user_id)
+    app.dependency_overrides[current_user] = lambda: user
+    return user
+
+
+def chicago(alice):
+    with get_db() as db:
+        db.execute("UPDATE users SET timezone = 'America/Chicago' WHERE id = ?", (alice["id"],))
+    return relogin(alice["id"])
+
+
+def test_the_assistant_schedules_a_reminder_in_the_users_timezone(client, alice, fake_model):
+    user = chicago(alice)
+    tomorrow = (tasks.now_for(user) + timedelta(days=1)).strftime("%Y-%m-%d")
+    fake_model.rounds = [
+        [{"name": "schedule_task", "arguments": {"task": "Remind the user to call mom", "time": f"{tomorrow} 17:00"}}],
+        ["I'll remind you tomorrow at 5 pm."],
+    ]
+    chat = client.post("/api/chats").json()
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Remind me tomorrow at 5 pm to call mom"})
+
+    assert "Scheduled (task" in fake_model.seen[1][-1]["content"]
+    [task] = client.get("/api/tasks").json()
+    assert task["task"] == "Remind the user to call mom"
+    assert task["when"].endswith("17:00") and task["repeat"] == "once"
+    with get_db() as db:  # stored in UTC: 17:00 in Chicago is 23:00 or 22:00 UTC
+        assert db.execute("SELECT run_at FROM tasks").fetchone()[0][11:16] in ("23:00", "22:00")
+    # The model knows the local time to work from.
+    assert "America/Chicago" in fake_model.seen[0][0]["content"]
+
+
+def test_a_time_in_the_past_is_refused(alice):
+    result = asyncio.run(tasks.schedule_task(alice, "Too late", "2020-01-01 09:00"))
+    assert result.startswith("Error: that time has passed")
+
+
+def test_a_due_task_runs_in_a_new_chat(client, alice, fake_model):
+    asyncio.run(tasks.schedule_task(alice, "Remind the user to call mom", "2999-01-01 09:00"))
+    fake_model.rounds = [["Time to call mom!"]]
+
+    asyncio.run(scheduler.run_due(now=datetime(2999, 1, 1, 9, 0, 30, tzinfo=UTC)))
+
+    [chat] = client.get("/api/chats").json()
+    assert chat["title"] == "⏰ Remind the user to call mom"
+    messages = client.get(f"/api/chats/{chat['id']}/messages").json()
+    assert messages[0]["content"] == f"{SCHEDULED} Remind the user to call mom"
+    assert messages[1]["content"] == "Time to call mom!"
+    assert client.get("/api/tasks").json() == []  # a one-off task is done
+    assert "don't schedule it again" in fake_model.seen[0][0]["content"]
+
+
+def test_a_task_due_while_the_server_was_off_says_it_is_late(client, alice, fake_model):
+    asyncio.run(tasks.schedule_task(alice, "Water the plants", "2999-01-01 09:00"))
+    asyncio.run(scheduler.run_due(now=datetime(2999, 1, 1, 15, 0, tzinfo=UTC)))
+    assert "runs late" in fake_model.seen[0][-1]["content"]
+
+
+def test_a_repeating_task_moves_to_its_next_time(client, alice, fake_model):
+    asyncio.run(tasks.schedule_task(alice, "Weather report", "2999-01-01 09:00", "daily"))
+    asyncio.run(scheduler.run_due(now=datetime(2999, 1, 1, 9, 1, tzinfo=UTC)))
+    [task] = client.get("/api/tasks").json()
+    assert task["when"] == "Wed 2 Jan, 09:00"
+
+
+def test_repeats_keep_the_local_time_across_daylight_saving():
+    user = {"timezone": "America/Chicago"}
+    # 9:00 CST on Sat 13 March 2027; clocks go forward on the 14th.
+    due = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    after = tasks.next_run(due, "daily", user, due)
+    assert after.astimezone(UTC).hour == 14  # 9:00 CDT
+    assert tasks.describe(after, user) == "Sun 14 Mar, 09:00"
+    # Weekdays skip the weekend: from Friday to Monday.
+    friday = datetime(2027, 3, 12, 15, 0, tzinfo=UTC)
+    assert tasks.describe(tasks.next_run(friday, "weekdays", user, friday), user) == "Mon 15 Mar, 09:00"
+
+
+def test_unattended_turns_decline_risky_actions_at_once(fake_model, monkeypatch):
+    ran = []
+
+    async def run(user):
+        ran.append(1)
+        return "sent"
+
+    tool = agent.Tool(name="send", description="", parameters={}, run=run, label=lambda a: "Sending", risky=True)
+    monkeypatch.setattr(agent, "tools_for", lambda user: {"send": tool})
+    fake_model.rounds = [[{"name": "send", "arguments": {}}], ["I'd send it."]]
+
+    async def go():
+        return [e async for e in agent.run_turn({"id": 1, "full_access": 0}, [], unattended=True)]
+
+    events = asyncio.run(go())
+    assert ran == [] and not any(e["type"] == "approval" for e in events)
+    assert "aren't here" in fake_model.seen[1][-1]["content"]
+
+
+def test_cancel_a_task(client, alice):
+    asyncio.run(tasks.schedule_task(alice, "Something", "2999-01-01 09:00"))
+    [task] = client.get("/api/tasks").json()
+    assert client.delete(f"/api/tasks/{task['id']}").json() == {"ok": True}
+    assert client.get("/api/tasks").json() == []
+    assert client.delete(f"/api/tasks/{task['id']}").status_code == 404
+
+
+def test_default_prompt_and_timezone_are_saved_and_used(client, alice, fake_model):
+    body = {"default_prompt": "Always answer in Spanish.", "timezone": "Europe/Berlin"}
+    assert client.put("/api/settings", json=body).json() == body
+    assert client.put("/api/settings", json={"timezone": "Mars/Base"}).status_code == 422
+
+    assert relogin(alice["id"])["full_access"] == 0  # untouched by a partial update
+    chat = client.post("/api/chats").json()
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Hi"})
+    system = fake_model.seen[-1][0]["content"]
+    assert "Always answer in Spanish." in system and "Europe/Berlin" in system

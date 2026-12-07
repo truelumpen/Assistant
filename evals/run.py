@@ -19,16 +19,20 @@ import secrets
 import sys
 import time
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 from fastapi.testclient import TestClient
 
+from app import scheduler
 from app.auth import current_user
 from app.config import settings
 from app.db import get_db
 from app.main import app
 from app.plugins import computer, store
+from app.tools import tasks
 
 USER_ID = 999
+TIMEZONE = "America/Chicago"
 BUYSEN = "https://buysen.truelumpen.dev"
 
 
@@ -54,6 +58,7 @@ class Case:
     check: object  # check(reply) -> (passed, note)
     runs: int = 3
     setup: object = None  # setup(client) before the chat
+    runner: object = None  # runner(client) -> Reply, instead of a chat from prompts
     results: list = field(default_factory=list)
 
 
@@ -143,6 +148,62 @@ def bought(item: str):
     return check
 
 
+def no_tasks(client):
+    with get_db() as db:
+        db.execute("DELETE FROM tasks WHERE user_id = ?", (USER_ID,))
+
+
+def scheduled(when: str, repeat: str = ""):
+    """Passes if exactly one task was saved for `when` (a function giving local
+    'YYYY-MM-DD HH:MM'; any date for repeats) with this repeat, and the reply is short."""
+    def check(r: Reply):
+        user = {"timezone": TIMEZONE}
+        with get_db() as db:
+            rows = db.execute("SELECT task, run_at, repeat FROM tasks WHERE user_id = ?", (USER_ID,)).fetchall()
+        saved = [(tasks.from_stored(x["run_at"]).astimezone(tasks.zone(user)).strftime("%Y-%m-%d %H:%M"),
+                  x["repeat"], x["task"]) for x in rows]
+        want = when()
+        right_time = len(saved) == 1 and (saved[0][0] == want if not repeat else saved[0][0][11:] == want[11:])
+        ok = right_time and saved[0][1] == repeat and r.words <= 30
+        return ok, f"saved: {saved}; {r.words} words: {r.text[:60]}"
+    return check
+
+
+def tomorrow_at(hour: int):
+    def when():
+        day = tasks.now_for({"timezone": TIMEZONE}) + timedelta(days=1)
+        return f"{day:%Y-%m-%d} {hour:02d}:00"
+    return when
+
+
+def due_reminder(client) -> Reply:
+    """A reminder coming due: the assistant should remind, briefly, and not reschedule it."""
+    no_tasks(client)
+    asyncio.run(tasks.schedule_task(user_now(), "Remind the user to call mom", "2999-01-01 09:00"))
+    with get_db() as db:
+        row = dict(db.execute("SELECT * FROM tasks WHERE user_id = ?", (USER_ID,)).fetchone())
+        db.execute("DELETE FROM tasks WHERE id = ?", (row["id"],))
+    start = time.time()
+    chat_id = asyncio.run(scheduler.run_task(row, tasks.from_stored(row["run_at"])))
+    with get_db() as db:
+        reply = db.execute(
+            "SELECT content, trace FROM messages WHERE chat_id = ? AND role = 'assistant'", (chat_id,)
+        ).fetchone()
+        left = db.execute("SELECT COUNT(*) FROM tasks WHERE user_id = ?", (USER_ID,)).fetchone()[0]
+    trace = json.loads(reply["trace"]) if reply["trace"] else []
+    calls = [c["function"]["name"] for m in trace if m["role"] == "assistant" for c in m["tool_calls"]]
+    return Reply(reply["content"], [], calls + ["schedule_task"] * left, [], 0, time.time() - start)
+
+
+def reminds(r: Reply):
+    ok = "mom" in r.text.lower() and r.words <= 25 and "schedule_task" not in r.tools
+    return ok, f"tools: {r.tools or 'none'}; {r.words} words: {r.text[:80]}"
+
+
+def user_now() -> dict:
+    return {"id": USER_ID, "timezone": TIMEZONE}
+
+
 CASES = [
     Case("yes/no answer", "length", ["Can dogs eat chocolate?"], short(40, "no")),
     Case("yes/no answer", "length", ["Is Python dynamically typed?"], short(40, "yes")),
@@ -159,6 +220,11 @@ CASES = [
          points_to_plugin("My computer", "device_list_files", "device_run", "device_read_file")),
     Case("switched off: Web search", "plugins", ["Search the web for today's top tech news."],
          points_to_plugin("Web search", "web_search", "open_page"), setup=switch("web", False)),
+    Case("remind me tomorrow at 5 pm", "tasks", ["Remind me tomorrow at 5 pm to call mom."],
+         scheduled(tomorrow_at(17)), setup=no_tasks),
+    Case("every weekday at 8", "tasks", ["Every weekday at 8 am, check the weather in Chicago for me."],
+         scheduled(tomorrow_at(8), "weekdays"), setup=no_tasks),
+    Case("a due reminder reminds", "tasks", [], reminds, runner=due_reminder),
     Case("buy on Buysen with the cloud computer", "computer",
          # A new Buysen account each run, so an earlier run's purchase can't count.
          lambda: [f"Go to {BUYSEN}/ with the cloud computer, log in as eval-{secrets.token_hex(3)}, "
@@ -178,9 +244,9 @@ def run(groups: set[str]) -> str:
     with TestClient(app) as client:
         with get_db() as db:
             db.execute(
-                "INSERT OR IGNORE INTO users (id, google_sub, email, name, full_access) "
-                "VALUES (?, 'evals', 'evals@example.com', 'Alex', 1)",
-                (USER_ID,),
+                "INSERT OR IGNORE INTO users (id, google_sub, email, name, full_access, timezone) "
+                "VALUES (?, 'evals', 'evals@example.com', 'Alex', 1, ?)",
+                (USER_ID, TIMEZONE),
             )
             user = dict(db.execute("SELECT * FROM users WHERE id = ?", (USER_ID,)).fetchone())
         app.dependency_overrides[current_user] = lambda: user
@@ -189,7 +255,10 @@ def run(groups: set[str]) -> str:
                 store.set_enabled(USER_ID, "web", True)  # every run starts from the defaults
                 if case.setup:
                     case.setup(client)
-                reply = chat(client, case.prompts() if callable(case.prompts) else case.prompts)
+                if case.runner:
+                    reply = case.runner(client)
+                else:
+                    reply = chat(client, case.prompts() if callable(case.prompts) else case.prompts)
                 passed, note = case.check(reply)
                 case.results.append((passed, reply.seconds, note))
                 print(f"{'PASS' if passed else 'FAIL'}  {case.name}: {note}", file=sys.stderr, flush=True)

@@ -22,8 +22,9 @@ RETRY_NOTE = (
 MAX_ROUNDS = 12  # browsing takes many small steps; this still stops a model looping forever
 
 
-async def run_turn(user: dict, messages: list[dict]) -> AsyncIterator[dict]:
-    """Yields events for the browser: queued, token, tool_start, approval, tool_end."""
+async def run_turn(user: dict, messages: list[dict], unattended: bool = False) -> AsyncIterator[dict]:
+    """Yields events for the browser: queued, token, tool_start, approval, tool_end.
+    Unattended turns (scheduled tasks) have no one to approve risky actions."""
     tools = tools_for(user)  # only the plugins this user has switched on
     schemas = [tool.schema() for tool in tools.values()]
 
@@ -70,7 +71,7 @@ async def run_turn(user: dict, messages: list[dict]) -> AsyncIterator[dict]:
         for call in calls:
             name, args = call["name"], call.get("arguments") or {}
             result = {}
-            async for event in run_tool(user, tools.get(name), name, args):
+            async for event in run_tool(user, tools.get(name), name, args, unattended):
                 if event["type"] == "result":
                     result = event
                 else:
@@ -96,7 +97,15 @@ def keep_latest_images(messages: list[dict]) -> None:
         seen_newest = True
 
 
-async def run_tool(user: dict, tool: Tool | None, name: str, args: dict) -> AsyncIterator[dict]:
+UNATTENDED = (
+    "Not done: this action needs the user's approval and they aren't here (this is a scheduled task). "
+    "Tell them what you would do, so they can ask you when they're back."
+)
+
+
+async def run_tool(
+    user: dict, tool: Tool | None, name: str, args: dict, unattended: bool = False
+) -> AsyncIterator[dict]:
     """Runs one tool call, asking for approval first if needed.
     Ends with a {"type": "result"} event holding what the model gets back."""
     if tool is None:
@@ -110,6 +119,10 @@ async def run_tool(user: dict, tool: Tool | None, name: str, args: dict) -> Asyn
         # A tool's own check, before anyone is asked to approve it. If it answers,
         # that answer goes to the model and the tool doesn't run.
         early = await tool.before(user, args) if tool.before else None
+        if early is None and tool.risky and not user["full_access"] and unattended:
+            yield {"type": "tool_end", "status": "declined"}
+            yield {"type": "result", "text": UNATTENDED}
+            return
         if early is None and tool.risky and not user["full_access"]:
             approval_id = approvals.open_request(user["id"])
             yield {"type": "approval", "id": approval_id, "label": label, "args": args}

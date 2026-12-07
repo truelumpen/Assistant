@@ -75,6 +75,17 @@ CREATE TABLE IF NOT EXISTS connectors (
     enabled     INTEGER NOT NULL DEFAULT 1
 );
 
+-- Tasks the assistant runs later on its own: reminders and repeating jobs.
+CREATE TABLE IF NOT EXISTS tasks (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    task       TEXT NOT NULL,          -- what to do, in the user's words
+    run_at     TEXT NOT NULL,          -- next run, UTC "YYYY-MM-DD HH:MM:SS"
+    repeat     TEXT NOT NULL DEFAULT '' CHECK (repeat IN ('', 'daily', 'weekdays', 'weekly')),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS tasks_by_time ON tasks(run_at);
 CREATE INDEX IF NOT EXISTS chats_by_user ON chats(user_id, updated_at);
 CREATE INDEX IF NOT EXISTS messages_by_chat ON messages(chat_id, id);
 """
@@ -85,9 +96,15 @@ def init_db() -> None:
     with get_db() as db:
         db.executescript(SCHEMA)
         # Columns added after the first release: CREATE TABLE IF NOT EXISTS skips existing tables.
-        columns = {row["name"] for row in db.execute("PRAGMA table_info(messages)")}
-        if "trace" not in columns:
-            db.execute("ALTER TABLE messages ADD COLUMN trace TEXT")
+        added = {
+            "messages": ["trace TEXT"],
+            "users": ["default_prompt TEXT NOT NULL DEFAULT ''", "timezone TEXT NOT NULL DEFAULT 'UTC'"],
+        }
+        for table, wanted in added.items():
+            columns = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
+            for column in wanted:
+                if column.split()[0] not in columns:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
 
 
 @contextmanager

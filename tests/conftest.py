@@ -2,6 +2,7 @@ import os
 
 # Settings are read at import time, so set them before the app is imported.
 os.environ["SESSION_SECRET"] = "test-secret"
+os.environ["SCHEDULER"] = "false"  # tests run scheduled tasks by hand
 os.environ["PLUGIN_KEY"] = "Pq9k3J8V0m0u0Yx3mJm1o1Uu8o0c3c5Qm7S4bXyGx0A="  # a test-only Fernet key
 
 import pytest
@@ -19,7 +20,7 @@ def make_user(sub: str) -> dict:
         row = db.execute(
             "INSERT INTO users (google_sub, email, name) VALUES (?, ?, ?) "
             "ON CONFLICT (google_sub) DO UPDATE SET name = excluded.name "
-            "RETURNING id, email, name, picture",
+            "RETURNING id, email, name, picture, full_access, default_prompt, timezone",
             (sub, f"{sub}@example.com", sub.title()),
         ).fetchone()
     return dict(row)
