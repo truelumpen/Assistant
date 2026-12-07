@@ -165,7 +165,7 @@ def scheduled(when: str, repeat: str = ""):
         want = when()
         right_time = len(saved) == 1 and (saved[0][0] == want if not repeat else saved[0][0][11:] == want[11:])
         ok = right_time and saved[0][1] == repeat and r.words <= 30
-        return ok, f"saved: {saved}; {r.words} words: {r.text[:60]}"
+        return ok, f"saved: {saved}; {r.words} words: {r.text[:60]}" + (f"; errors: {r.errors}" if r.errors else "")
     return check
 
 

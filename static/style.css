@@ -7,14 +7,14 @@
   --bg: light-dark(#ffffff, #171718);
   --panel: light-dark(#f7f7f8, #202023);
   --border: light-dark(#e5e5e7, #2e2e33);
-  --border-hover: light-dark(var(--border-hover), #4a4a51);
+  --border-hover: light-dark(#cfcfd3, #4a4a51);
   --text: light-dark(#111111, #ececef);
   --muted: light-dark(#6b6b70, #9b9ba3);
   --bubble: light-dark(#f0f0f2, #27272b);
   --accent: light-dark(#111111, #ececef);
   --on-accent: light-dark(#ffffff, #111111);
-  --danger: light-dark(var(--danger), #f06b5d);
-  --ok: light-dark(var(--ok), #4cc46f);
+  --danger: light-dark(#c0392b, #f06b5d);
+  --ok: light-dark(#1e8e3e, #4cc46f);
   --track: light-dark(#d4d4d8, #3b3b42);
   --switch-on: light-dark(#111111, #5b8def);
   --raised: light-dark(#ffffff, #34343a);
