@@ -14,9 +14,10 @@ from app import agent, approvals, llm
 from app.auth import current_user
 from app.config import settings
 from app.db import get_db
+from app.plugins import computer
 from app.plugins.registry import switched_off
 from app.tools.memory import recall
-from app.uploads import get_uploads, read_image, save_file, upload_dir
+from app.uploads import delete_files, get_uploads, read_image, save_file, upload_dir
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
@@ -90,9 +91,16 @@ def me(user: dict = Depends(current_user)):
 
 
 @router.delete("/me")
-def delete_account(request: Request, user: dict = Depends(current_user)):
+async def delete_account(request: Request, user: dict = Depends(current_user)):
     """Erases the user and everything they own. The database cascades to their
-    chats, messages, memories, plugins and connectors; files on disk go by hand."""
+    chats, messages, memories, plugins and connectors; files on disk and the
+    cloud computer's saved disk go by hand."""
+    if settings.computer_manager_url:
+        try:
+            await computer.wipe(user)
+        except Exception:
+            # Don't block the deletion; the leftover is logged and the volume is named after the id.
+            log.exception("Could not wipe the cloud computer of user %s", user["id"])
     with get_db() as db:
         files = db.execute("SELECT id FROM uploads WHERE user_id = ?", (user["id"],)).fetchall()
         db.execute("DELETE FROM users WHERE id = ?", (user["id"],))
@@ -159,8 +167,19 @@ def create_chat(user: dict = Depends(current_user)):
 def delete_chat(chat_id: int, user: dict = Depends(current_user)):
     with get_db() as db:
         owned_chat(db, chat_id, user)
+        rows = db.execute("SELECT attachments, steps FROM messages WHERE chat_id = ?", (chat_id,)).fetchall()
         db.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
+    delete_files(user["id"], files_in(rows))
     return {"ok": True}
+
+
+def files_in(rows) -> set[str]:
+    """The uploads these messages use: the user's attachments and the screenshots in the steps."""
+    ids = set()
+    for r in rows:
+        ids.update(json.loads(r["attachments"] or "[]"))
+        ids.update(s["image"] for s in json.loads(r["steps"] or "[]") if s.get("image"))
+    return ids
 
 
 @router.get("/chats/{chat_id}/messages")

@@ -44,6 +44,16 @@ app.include_router(plugin_routes.router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
+@app.middleware("http")
+async def revalidate_static(request: Request, call_next):
+    # Browsers must check for a newer copy on every load (a cheap 304 when nothing changed),
+    # so a deploy shows up at once instead of after Cloudflare's 4-hour default.
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 @app.get("/")
 def index(request: Request):
     if "user_id" not in request.session:

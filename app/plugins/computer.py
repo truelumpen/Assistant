@@ -184,7 +184,8 @@ async def open_view(user: dict) -> httpx.Response:
 async def wipe(user: dict) -> None:
     """Deletes the computer and everything saved in it: logins, cookies, files."""
     async with httpx.AsyncClient(timeout=30) as client:
-        await client.delete(
+        response = await client.delete(
             f"{settings.computer_manager_url}/computers/{user['id']}",
             headers={"X-Manager-Token": settings.manager_token},
         )
+        response.raise_for_status()

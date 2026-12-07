@@ -62,6 +62,32 @@ def test_delete_chat_removes_it(client, alice, fake_model):
     assert client.get("/api/chats").json() == []
 
 
+def test_delete_chat_removes_its_files_and_screenshots(client, alice, fake_model):
+    import json
+
+    from app.db import get_db
+    from app.uploads import save_file, upload_dir
+
+    chat = client.post("/api/chats").json()
+    other = client.post("/api/chats").json()
+    sent = client.post("/api/uploads", files={"file": ("a.txt", b"hello", "text/plain")}).json()["id"]
+    kept = client.post("/api/uploads", files={"file": ("b.txt", b"hello", "text/plain")}).json()["id"]
+    shot = save_file(alice["id"], "screenshot.jpg", "image", "image/jpeg", b"jpg")
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Read", "attachments": [sent]})
+    client.post(f"/api/chats/{other['id']}/messages", json={"content": "Read", "attachments": [kept]})
+    with get_db() as db:
+        db.execute("UPDATE messages SET steps = ? WHERE chat_id = ? AND role = 'assistant'",
+                   (json.dumps([{"label": "Screenshot", "image": shot}]), chat["id"]))
+
+    client.delete(f"/api/chats/{chat['id']}")
+
+    with get_db() as db:
+        left = {r["id"] for r in db.execute("SELECT id FROM uploads")}
+    assert left == {kept}
+    assert not (upload_dir() / sent).exists() and not (upload_dir() / shot).exists()
+    assert (upload_dir() / kept).exists()
+
+
 def test_busy_gpu_is_refused_without_saving(client, alice, fake_model, monkeypatch):
     chat = client.post("/api/chats").json()
     monkeypatch.setattr(llm.gate, "is_full", lambda: True)
@@ -91,14 +117,24 @@ def test_empty_message_is_rejected(client, alice):
     assert client.post(f"/api/chats/{chat['id']}/messages", json={"content": ""}).status_code == 422
 
 
-def test_delete_account_erases_everything(client, alice, fake_model):
+def test_delete_account_erases_everything(client, alice, fake_model, monkeypatch):
+    from app.config import settings
     from app.db import get_db
+    from app.plugins import computer
 
     chat = client.post("/api/chats").json()
     client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Hi"})
     upload = client.post("/api/uploads", files={"file": ("a.txt", b"hello", "text/plain")}).json()
 
+    wiped = []
+
+    async def wipe(user):
+        wiped.append(user["id"])
+
+    monkeypatch.setattr(settings, "computer_manager_url", "http://manager")
+    monkeypatch.setattr(computer, "wipe", wipe)
     assert client.delete("/api/me").json() == {"ok": True}
+    assert wiped == [alice["id"]]  # the cloud computer's saved disk goes too
 
     with get_db() as db:
         for table in ("users", "chats", "messages", "uploads"):

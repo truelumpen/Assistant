@@ -96,6 +96,7 @@ def get_db() -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(settings.db_path)
     conn.row_factory = sqlite3.Row  # rows behave like dicts: row["email"]
     conn.execute("PRAGMA foreign_keys = ON")  # makes ON DELETE CASCADE work
+    conn.execute("PRAGMA secure_delete = ON")  # deleted rows are overwritten, not left in free pages
     try:
         with conn:
             yield conn

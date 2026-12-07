@@ -93,6 +93,20 @@ def save_file(user_id: int, name: str, kind: str, mime: str, data: bytes, text: 
     return upload_id
 
 
+def delete_files(user_id: int, ids) -> None:
+    """Removes these uploads of this user, rows and files on disk."""
+    ids = list(ids)
+    if not ids:
+        return
+    with get_db() as db:
+        rows = db.execute(
+            f"DELETE FROM uploads WHERE user_id = ? AND id IN ({','.join('?' * len(ids))}) RETURNING id",
+            (user_id, *ids),
+        ).fetchall()
+    for row in rows:
+        (upload_dir() / row["id"]).unlink(missing_ok=True)
+
+
 @router.get("/uploads/{upload_id}")
 def download(upload_id: str, user: dict = Depends(current_user)):
     row = get_uploads(user["id"], [upload_id])
