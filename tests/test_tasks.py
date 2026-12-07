@@ -44,7 +44,7 @@ def test_the_assistant_schedules_a_reminder_in_the_users_timezone(client, alice,
 
 def test_a_time_in_the_past_is_refused(alice):
     result = asyncio.run(tasks.schedule_task(alice, "Too late", "2020-01-01 09:00"))
-    assert result.startswith("Error: that time has passed")
+    assert result.startswith("Not scheduled") and "that time has passed" in result
 
 
 def test_a_due_task_runs_in_a_new_chat(client, alice, fake_model):
@@ -144,3 +144,9 @@ def test_the_server_works_out_the_date(monkeypatch):
     # A repeating task whose time today has passed starts tomorrow.
     assert at(time="08:00", repeat="weekdays") == "Tue 8 Dec, 08:00"
     assert at(day="saturday", time="08:00", repeat="weekdays") == "Mon 14 Dec, 08:00"
+
+
+def test_a_repeat_put_in_the_day_still_works(client, alice):
+    asyncio.run(tasks.schedule_task(alice, "Weather", "08:00", day="weekdays"))
+    asyncio.run(tasks.schedule_task(alice, "Gym", "18:00", day="every friday"))
+    assert sorted(t["repeat"] for t in client.get("/api/tasks").json()) == ["every week", "every weekday"]

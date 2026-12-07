@@ -56,6 +56,13 @@ def next_run(due: datetime, repeat: str, user: dict, after: datetime) -> datetim
             return moment
 
 
+NOT_DONE = "Not scheduled (don't tell the user it is; fix the call and try again): "
+REPEAT_WORDS = {
+    "": "", "none": "", "once": "", "no": "",
+    "daily": "daily", "every day": "daily", "everyday": "daily",
+    "weekdays": "weekdays", "weekday": "weekdays", "every weekday": "weekdays",
+    "weekly": "weekly", "every week": "weekly",
+}
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
 
@@ -105,24 +112,28 @@ def resolve(user: dict, day: str, time: str, in_minutes: int | None, repeat: str
 async def schedule_task(
     user: dict, task: str, time: str = "", day: str = "today", repeat: str = "", in_minutes: int | None = None
 ) -> str:
-    task, repeat = task.strip(), (repeat or "").strip().lower()
-    if repeat in ("none", "once", "no"):
-        repeat = ""
+    task, day = task.strip(), (day or "today").strip().lower()
+    repeat = REPEAT_WORDS.get((repeat or "").strip().lower(), "?")
+    # Models often put the repeat in the day: "weekdays", "every monday".
+    if day in REPEAT_WORDS:
+        day, repeat = "today", repeat or REPEAT_WORDS[day]
+    elif day.removeprefix("every ") in WEEKDAYS:
+        day, repeat = day.removeprefix("every "), repeat or ("weekly" if day.startswith("every ") else "")
     if repeat not in REPEATS:
-        return "Error: repeat must be one of daily, weekdays, weekly, or empty for once."
+        return NOT_DONE + "repeat must be daily, weekdays, weekly, or empty for once."
     if not time and not in_minutes:
-        return "Error: give a time (HH:MM) or in_minutes."
+        return NOT_DONE + "give a time (HH:MM) or in_minutes."
     try:
         moment = resolve(user, day, time, in_minutes, repeat)
     except (ValueError, TypeError):
-        return "Error: give day as today, tomorrow, a weekday or YYYY-MM-DD, and time as HH:MM."
+        return NOT_DONE + "give day as today, tomorrow, a weekday or YYYY-MM-DD, and time as HH:MM."
     now = now_for(user)
     if moment < now - timedelta(minutes=1):
-        return f"Error: that time has passed. It's now {describe(now, user)}."
+        return NOT_DONE + f"that time has passed. It's now {describe(now, user)}."
     with get_db() as db:
         count = db.execute("SELECT COUNT(*) FROM tasks WHERE user_id = ?", (user["id"],)).fetchone()[0]
         if count >= MAX_TASKS:
-            return "Error: the user has too many scheduled tasks. Ask them to cancel some first."
+            return NOT_DONE + "the user has too many scheduled tasks. Ask them to cancel some first."
         task_id = db.execute(
             "INSERT INTO tasks (user_id, task, run_at, repeat) VALUES (?, ?, ?, ?) RETURNING id",
             (user["id"], task, to_stored(moment), repeat),
