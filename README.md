@@ -28,6 +28,15 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
   when it supports vision. Voice clips are transcribed by Whisper on the CPU,
   which leaves all the VRAM for the chat model. The text lands in the message
   box so you can check it before sending (`app/uploads.py`, `app/voice.py`).
+- **Scheduled tasks.** "Remind me tomorrow at 5 pm" saves a task; a loop in the
+  app runs it at that time in a new chat, without approvals (risky steps are
+  declined and explained), and sends the reply to Telegram if connected. The
+  model names the day ("tomorrow", "friday") and time, and the code does the
+  date arithmetic: the 9B model got "tomorrow" wrong. Times follow the user's
+  timezone (from the browser); tasks due while the server sleeps run when it
+  wakes, marked late (`app/tools/tasks.py`, `app/scheduler.py`).
+- **Settings.** A default prompt added to every chat, the scheduled tasks, and a
+  System/Light/Dark theme built on CSS `light-dark()` colours.
 - **Plugins.** Users switch on what the assistant may use. Everything that needs
   no account is on by default: web search, memory, Maps (a Google Maps Embed of a
   place or route, kept with the message) and the cloud computer. A switched-off
@@ -86,13 +95,13 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
 Unit tests (`tests/`) check the code with a fake model. The evals (`evals/`)
 check the assistant as a whole: the real model, prompt and tools, scored
 automatically, each case run several times because the model samples. They
-cover answer length, tool choice, switched-off plugins and a full purchase on
+cover answer length, tool choice, switched-off plugins, scheduled tasks and a full purchase on
 [Buysen](https://buysen.truelumpen.dev) with the cloud computer, which only
 passes if the purchase really shows on Buysen's own purchases page.
 
 ```bash
 ./evals/run.sh            # on the server; writes evals/results.md
-./evals/run.sh length     # one group: length, tools, plugins, computer
+./evals/run.sh length     # one group: length, tools, plugins, tasks, computer
 ```
 
 Latest: [`evals/results.md`](evals/results.md). The evals already earned their
@@ -107,7 +116,7 @@ about the user's computer, which led to the "this is off" stand-in tools.
 - [x] Phase 4: a sandboxed terminal and browser for each user, with a live view
 - [x] Plugins page: Calendar, Gmail, GitHub, Notion, Telegram, custom MCP connectors
 - [x] Night page: a Cloudflare Worker game while the server sleeps (`night/`)
-- [ ] Phase 5: reminders
+- [x] Phase 5: reminders and scheduled tasks
 - [x] Bridge to your own computer: files and commands (Linux, macOS)
 - [x] Bridge: screen control (sway, macOS), with a mini chat window beside it
 
