@@ -96,13 +96,13 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
 Unit tests (`tests/`) check the code with a fake model. The evals (`evals/`)
 check the assistant as a whole: the real model, prompt and tools, scored
 automatically, each case run several times because the model samples. They
-cover answer length, tool choice, switched-off plugins, scheduled tasks and a full purchase on
+cover answer length, looking facts up, tool choice, switched-off plugins, the default prompt, scheduled tasks and a full purchase on
 [Buysen](https://buysen.truelumpen.dev) with the cloud computer, which only
 passes if the purchase really shows on Buysen's own purchases page.
 
 ```bash
 ./evals/run.sh            # on the server; writes evals/results.md
-./evals/run.sh length     # one group: length, tools, plugins, tasks, computer
+./evals/run.sh length     # one group: length, facts, tools, plugins, prompt, tasks, computer
 ```
 
 Latest: [`evals/results.md`](evals/results.md). The evals already earned their
