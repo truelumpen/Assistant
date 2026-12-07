@@ -225,7 +225,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* ---------- Settings ---------- */
 .small { font-size: 0.85rem; }
 .settings {
-  width: min(760px, calc(100% - 32px)); height: min(560px, calc(100dvh - 64px)); padding: 0;
+  width: min(900px, calc(100% - 32px)); height: min(640px, calc(100dvh - 64px)); padding: 0;
   border: 1px solid var(--border); border-radius: 18px; color: var(--text); background: var(--bg); overflow: hidden;
 }
 .settings[open] { display: flex; }
@@ -307,7 +307,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .panel h3 { margin: 28px 0 4px; font-size: 0.95rem; }
 .panel > p { margin: 6px 0 16px; }
 
-.plugin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+.plugin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
 .plugin-card {
   display: flex; align-items: flex-start; gap: 12px;
   padding: 14px; border: 1px solid var(--border); border-radius: 14px;
@@ -344,6 +344,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .connector-form button { padding: 9px 16px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on-accent); }
 .connector-form button:disabled { opacity: 0.5; }
 .connector-form .error { grid-column: 1 / -1; margin: 0; }
+.settings .connector-form { grid-template-columns: 1fr 1fr; }
 
 .toast {
   position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 50;

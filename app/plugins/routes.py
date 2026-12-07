@@ -190,7 +190,7 @@ class Pairing(BaseModel):
 def bridge_pair(body: Pairing):
     token = device.pair(body.code, body.name or "computer")
     if token is None:
-        raise HTTPException(status_code=400, detail="That code is wrong or expired. Get a new one on the Plugins page.")
+        raise HTTPException(status_code=400, detail="That code is wrong or expired. Get a new one in Settings › Plugins.")
     return {"token": token}
 
 

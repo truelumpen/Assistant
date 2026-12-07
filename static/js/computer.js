@@ -4,7 +4,7 @@ import { api } from "./api.js";
 import { closeSidebar } from "./chats.js";
 import { hooks } from "./composer.js";
 import { toast } from "./plugins.js";
-import { els, state } from "./state.js";
+import { els } from "./state.js";
 
 let stream = null; // the EventSource bringing screen frames, while the panel is open
 
@@ -93,7 +93,6 @@ els.screen.addEventListener("keydown", (e) => {
 
 els.takeOver.onclick = () => setTakeOver(!taking());
 els.closeComputer.onclick = closeComputer;
-els.openComputer.onclick = openComputer;
 
 els.resetComputer.onclick = async () => {
   if (!confirm("Reset the computer? Its saved logins, cookies and files will be deleted.")) return;
@@ -110,8 +109,3 @@ hooks.onComputer = () => {
   if (els.computer.hidden) openComputer();
 };
 
-// The sidebar button only shows while the plugin is on.
-// The cloud computer is built in: the button shows whenever the server runs one.
-export function refreshComputerButton() {
-  els.openComputer.hidden = !state.me.computer;
-}

@@ -59,7 +59,7 @@ async def handle_update(update: dict) -> None:
     user_id, expires = _codes.pop(code, (None, 0))
     chat_id = message["chat"]["id"]
     if user_id is None or expires < time.time():
-        await send(chat_id, "That link has expired. Press Connect on the Plugins page again.")
+        await send(chat_id, "That link has expired. Press Connect in Settings › Plugins again.")
         return
     store.save_credentials(user_id, "telegram", {"chat_id": chat_id})
     await send(chat_id, "Connected to Assistant ✅ I'll only message you here when you ask me to.")
@@ -86,7 +86,7 @@ async def poll_forever() -> None:
 async def telegram_send(user: dict, text: str) -> str:
     creds = store.credentials(user["id"], "telegram")
     if creds is None:
-        raise RuntimeError("Telegram isn't connected. Ask the user to connect it on the Plugins page.")
+        raise RuntimeError("Telegram isn't connected. Ask the user to connect it in Settings › Plugins.")
     await send(creds["chat_id"], text)
     return "Sent."
 

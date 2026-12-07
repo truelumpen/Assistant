@@ -76,7 +76,7 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
   Every action replies with a fresh screenshot, and only the newest stays in the
   model's context. If the model tries to act without having looked, it's shown
   the screen instead, *before* anyone is asked to approve a blind click.
-  `--no-screen` keeps the screen off limits. A **mini window** keeps the chat
+  `--no-screen` keeps the screen off limits. A **mini window** (`/?mini`) keeps the chat
   beside your apps; in sway, float it with
   `for_window [title="^Assistant mini$"] floating enable, sticky enable`.
 - **Safe web reading.** `open_page` refuses localhost and private-network

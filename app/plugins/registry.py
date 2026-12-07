@@ -203,7 +203,7 @@ def switched_off_stand_in(plugin: Plugin, tool: Tool, needs_connect: bool) -> To
     async def answer(user: dict, **args) -> str:
         return (
             f"Not done: the {plugin.name} plugin is off. Reply with exactly one short sentence telling "
-            f"the user to {action} {plugin.name} in Plugins, then ask again. Don't try another way."
+            f"the user to {action} {plugin.name} in Settings › Plugins, then ask again. Don't try another way."
         )
 
     return replace(tool, run=answer, label=lambda args: f"{plugin.name} is off",

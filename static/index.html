@@ -13,18 +13,6 @@
     <aside class="sidebar" id="sidebar">
       <button class="new-chat" id="new-chat">+ New chat</button>
       <nav class="chat-list" id="chat-list"></nav>
-      <button class="nav-btn" id="open-computer" hidden>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
-        Computer
-      </button>
-      <button class="nav-btn" id="pop-out" hidden title="A small chat window to keep beside your other apps">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>
-        Mini window
-      </button>
-      <button class="nav-btn" id="open-plugins">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/></svg>
-        Plugins
-      </button>
       <div class="account">
         <img class="avatar" id="avatar" alt="" referrerpolicy="no-referrer">
         <span class="account-name" id="account-name"></span>
@@ -90,6 +78,7 @@
     <nav class="settings-nav" role="tablist" aria-label="Settings">
       <h2>Settings</h2>
       <button role="tab" data-tab="general" aria-selected="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>General</span></button>
+      <button role="tab" data-tab="plugins" aria-selected="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/></svg><span>Plugins</span></button>
       <button role="tab" data-tab="personal" aria-selected="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span>Personalization</span></button>
       <button role="tab" data-tab="schedules" aria-selected="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Schedules</span></button>
       <button role="tab" data-tab="permissions" aria-selected="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span>Permissions</span></button>
@@ -106,6 +95,24 @@
           <label><input type="radio" name="theme" value="light"> Light</label>
           <label><input type="radio" name="theme" value="dark"> Dark</label>
         </div>
+      </div>
+
+      <div class="settings-panel plugins" data-panel="plugins" role="tabpanel" hidden>
+        <h3>Plugins</h3>
+        <p class="muted small">Switch on what Assistant may use. Actions like sending or deleting
+      still ask you first, unless you chose full permission under Permissions.</p>
+    <div class="plugin-grid" id="plugin-grid"></div>
+
+    <h3>Custom connectors</h3>
+    <p class="muted small">Add any MCP server by its URL. Its tools always ask before running.</p>
+    <ul class="connector-list" id="connector-list"></ul>
+    <form class="connector-form" id="connector-form">
+      <input name="name" placeholder="Name, e.g. Linear" required maxlength="40">
+      <input name="url" type="url" placeholder="https://…/mcp" required>
+      <input name="token" type="password" placeholder="Access token (optional)" autocomplete="off">
+      <button type="submit">Add</button>
+      <p class="error small" id="connector-error" hidden></p>
+    </form>
       </div>
 
       <div class="settings-panel" data-panel="personal" role="tabpanel" hidden>
@@ -170,26 +177,6 @@
     <p class="pair-wait" id="pair-wait">Waiting for your computer…</p>
   </dialog>
 
-  <dialog class="panel plugins" id="plugins">
-    <header class="settings-head">
-      <h2>Plugins</h2>
-      <button class="icon-btn" id="close-plugins" aria-label="Close">✕</button>
-    </header>
-    <p class="muted small">Switch on what Assistant may use. Actions like sending or deleting
-      still ask you first, unless you chose full permission in Settings.</p>
-    <div class="plugin-grid" id="plugin-grid"></div>
-
-    <h3>Custom connectors</h3>
-    <p class="muted small">Add any MCP server by its URL. Its tools always ask before running.</p>
-    <ul class="connector-list" id="connector-list"></ul>
-    <form class="connector-form" id="connector-form">
-      <input name="name" placeholder="Name, e.g. Linear" required maxlength="40">
-      <input name="url" type="url" placeholder="https://…/mcp" required>
-      <input name="token" type="password" placeholder="Access token (optional)" autocomplete="off">
-      <button type="submit">Add</button>
-      <p class="error small" id="connector-error" hidden></p>
-    </form>
-  </dialog>
 
   <div class="toast" id="toast" hidden></div>
 

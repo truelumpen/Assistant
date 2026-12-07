@@ -112,7 +112,7 @@ async def access_token(user_id: int, plugin_id: str, provider_name: str) -> str:
     """
     creds = store.credentials(user_id, plugin_id)
     if creds is None:
-        raise RuntimeError("This plugin isn't connected. Ask the user to connect it on the Plugins page.")
+        raise RuntimeError("This plugin isn't connected. Ask the user to connect it in Settings › Plugins.")
     if creds.get("expires_at", float("inf")) < time.time() + 60:
         fresh = await exchange(
             provider_name, {"grant_type": "refresh_token", "refresh_token": creds["refresh_token"]}

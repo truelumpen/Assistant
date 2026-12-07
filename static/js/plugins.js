@@ -1,7 +1,6 @@
 // The Plugins panel: a card with a switch per plugin, and custom connectors.
 
 import { api, errorMessage } from "./api.js";
-import { closeSidebar } from "./chats.js";
 import { els } from "./state.js";
 
 // Line icons (inner SVG paths, 24x24 grid) for Assistant's own plugins.
@@ -240,11 +239,12 @@ els.connectorForm.onsubmit = async (e) => {
 
 // ---------- Opening ----------
 
-export async function openPlugins() {
-  closeSidebar();
-  els.plugins.showModal();
-  await load();
+// Plugins is a tab in Settings; its cards load each time the tab opens.
+export function openPlugins() {
+  els.openSettings.click();
+  document.querySelector('[data-tab="plugins"]').click();
 }
+document.querySelector('[data-tab="plugins"]').addEventListener("click", load);
 
 // After an OAuth round trip the provider sends the user back to /?plugin_connected=…
 export function handleReturnFromConnect() {
@@ -257,6 +257,3 @@ export function handleReturnFromConnect() {
   }
 }
 
-els.openPlugins.onclick = openPlugins;
-els.closePlugins.onclick = () => els.plugins.close();
-els.plugins.onclick = (e) => { if (e.target === els.plugins) els.plugins.close(); };
