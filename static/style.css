@@ -92,6 +92,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 .empty { height: 100%; display: grid; place-items: center; text-align: center; }
 .empty-inner { width: 100%; min-width: 0; }
+.messages > .empty { max-width: 1120px; }
 
 /* Example prompts: a row that drifts left forever; hovering or focusing stops it. */
 .examples {
@@ -102,7 +103,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .examples:hover .examples-track, .examples:focus-within .examples-track { animation-play-state: paused; }
 @keyframes drift { to { transform: translateX(calc(-50% - 6px)); } }
 .example {
-  width: 230px; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px;
+  width: 260px; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px;
   padding: 12px 14px; text-align: left; font: inherit; font-size: 0.9rem; line-height: 1.4;
   color: var(--text); background: var(--panel); border: 1px solid var(--border);
   border-radius: 14px; cursor: pointer;
@@ -224,19 +225,46 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* ---------- Settings ---------- */
 .small { font-size: 0.85rem; }
 .settings {
-  width: min(480px, calc(100% - 32px)); max-height: calc(100dvh - 64px);
-  border: 1px solid var(--border); border-radius: 18px; padding: 20px 24px; color: var(--text);
-  background: var(--bg);
+  width: min(760px, calc(100% - 32px)); height: min(560px, calc(100dvh - 64px)); padding: 0;
+  border: 1px solid var(--border); border-radius: 18px; color: var(--text); background: var(--bg); overflow: hidden;
 }
+.settings[open] { display: flex; }
 .settings::backdrop { background: var(--shade); }
 .settings-head { display: flex; justify-content: space-between; align-items: center; }
 .settings h2 { margin: 0; font-size: 1.2rem; }
 .settings h3 { margin: 24px 0 4px; font-size: 0.95rem; }
+.settings h3:first-child { margin-top: 4px; }
 .settings p { margin: 0 0 10px; }
-.settings footer {
-  display: flex; align-items: center; gap: 12px; margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--border);
+
+/* Tabs down the side, like ChatGPT's and Muse's settings. */
+.settings-nav {
+  width: 210px; flex-shrink: 0; display: flex; flex-direction: column; gap: 2px;
+  padding: 20px 12px; background: var(--panel); border-right: 1px solid var(--border);
 }
-.settings footer .legal-links { margin: 0 0 0 auto; color: var(--muted); }
+.settings-nav h2 { padding: 0 10px 14px; }
+.settings-nav button {
+  display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 0; border-radius: 10px;
+  background: none; color: var(--text); font: inherit; font-size: 0.92rem; text-align: left; cursor: pointer;
+}
+.settings-nav button svg { flex-shrink: 0; color: var(--muted); }
+.settings-nav button:hover { background: var(--bubble); }
+.settings-nav button[aria-selected="true"] { background: var(--raised); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); font-weight: 500; }
+.settings-nav button[aria-selected="true"] svg { color: var(--text); }
+.settings-body { position: relative; flex: 1; min-width: 0; overflow-y: auto; padding: 24px 28px; }
+.settings-close { position: absolute; top: 14px; right: 14px; }
+.settings-panel { padding-right: 28px; }
+.account-actions { display: flex; gap: 20px; margin: 8px 0 12px; }
+.settings .legal-links { color: var(--muted); margin-top: 20px; }
+@media (max-width: 640px) {
+  .settings[open] { flex-direction: column; }
+  .settings-nav {
+    width: auto; flex-direction: row; overflow-x: auto; padding: 12px; gap: 4px;
+    border-right: 0; border-bottom: 1px solid var(--border);
+  }
+  .settings-nav h2 { display: none; }
+  .settings-nav button { flex-shrink: 0; }
+  .settings-body { padding: 20px; }
+}
 .link-btn.danger { color: var(--danger); }
 
 .segmented { display: flex; background: var(--panel); border-radius: 12px; padding: 4px; }

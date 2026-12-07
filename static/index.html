@@ -87,56 +87,69 @@
   </div>
 
   <dialog class="settings" id="settings">
-    <header class="settings-head">
+    <nav class="settings-nav" role="tablist" aria-label="Settings">
       <h2>Settings</h2>
-      <button class="icon-btn" id="close-settings" aria-label="Close">✕</button>
-    </header>
+      <button role="tab" data-tab="general" aria-selected="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>General</span></button>
+      <button role="tab" data-tab="personal" aria-selected="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span>Personalization</span></button>
+      <button role="tab" data-tab="schedules" aria-selected="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Schedules</span></button>
+      <button role="tab" data-tab="permissions" aria-selected="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span>Permissions</span></button>
+      <button role="tab" data-tab="account" aria-selected="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>Account</span></button>
+    </nav>
 
-    <section>
-      <h3>Actions</h3>
-      <p class="muted small">Before the assistant does something on your behalf, like sending or deleting:</p>
-      <div class="segmented" role="radiogroup">
-        <label><input type="radio" name="access" value="ask"> Ask me first</label>
-        <label><input type="radio" name="access" value="full"> Full permission</label>
+    <div class="settings-body">
+      <button class="icon-btn settings-close" id="close-settings" aria-label="Close">✕</button>
+
+      <div class="settings-panel" data-panel="general" role="tabpanel">
+        <h3>Theme</h3>
+        <div class="segmented" role="radiogroup">
+          <label><input type="radio" name="theme" value="system"> System</label>
+          <label><input type="radio" name="theme" value="light"> Light</label>
+          <label><input type="radio" name="theme" value="dark"> Dark</label>
+        </div>
       </div>
-    </section>
 
-    <section>
-      <h3>Default prompt</h3>
-      <p class="muted small">Instructions for every chat, e.g. how you like answers or what to call you.</p>
-      <textarea class="default-prompt" id="default-prompt" rows="4" maxlength="2000"
-                placeholder="Answer in British English. Keep code examples in Python."></textarea>
-      <p class="muted small saved-note" id="prompt-saved" hidden>Saved</p>
-    </section>
+      <div class="settings-panel" data-panel="personal" role="tabpanel" hidden>
+        <h3>Default prompt</h3>
+        <p class="muted small">Instructions for every chat, e.g. how you like answers or what to call you.</p>
+        <textarea class="default-prompt" id="default-prompt" rows="4" maxlength="2000"
+                  placeholder="Answer in British English. Keep code examples in Python."></textarea>
+        <p class="muted small saved-note" id="prompt-saved" hidden>Saved</p>
 
-    <section>
-      <h3>Scheduled tasks</h3>
-      <p class="muted small">Reminders and jobs the assistant runs on its own. Ask in a chat, e.g. "remind me tomorrow at 5 pm".
-        Each one opens a new chat when it runs.</p>
-      <ul class="memory-list" id="task-list"></ul>
-      <button class="link-btn" id="notify" hidden>Notify me in this browser</button>
-    </section>
-
-    <section>
-      <h3>Theme</h3>
-      <div class="segmented" role="radiogroup">
-        <label><input type="radio" name="theme" value="system"> System</label>
-        <label><input type="radio" name="theme" value="light"> Light</label>
-        <label><input type="radio" name="theme" value="dark"> Dark</label>
+        <h3>Memory</h3>
+        <p class="muted small">What the assistant remembers about you, across all chats.</p>
+        <ul class="memory-list" id="memory-list"></ul>
       </div>
-    </section>
 
-    <section>
-      <h3>Memory</h3>
-      <p class="muted small">What the assistant remembers about you, across all chats.</p>
-      <ul class="memory-list" id="memory-list"></ul>
-    </section>
+      <div class="settings-panel" data-panel="schedules" role="tabpanel" hidden>
+        <h3>Scheduled tasks</h3>
+        <p class="muted small">Reminders and jobs the assistant runs on its own. Ask in a chat, e.g. "remind me tomorrow at 5 pm".
+          Each one opens a new chat when it runs.</p>
+        <ul class="memory-list" id="task-list"></ul>
+        <button class="link-btn" id="notify" hidden>Notify me in this browser</button>
+      </div>
 
-    <footer>
-      <button class="link-btn" id="logout">Log out</button>
-      <button class="link-btn danger" id="delete-account">Delete account</button>
-      <span class="legal-links small"><a href="/privacy" target="_blank">Privacy</a> · <a href="/terms" target="_blank">Terms</a></span>
-    </footer>
+      <div class="settings-panel" data-panel="permissions" role="tabpanel" hidden>
+        <h3>Actions</h3>
+        <p class="muted small">Before the assistant does something on your behalf, like sending or deleting:</p>
+        <div class="segmented" role="radiogroup">
+          <label><input type="radio" name="access" value="ask"> Ask me first</label>
+          <label><input type="radio" name="access" value="full"> Full permission</label>
+        </div>
+        <p class="muted small" style="margin-top:12px">Tools from custom connectors always ask, and so does anything that could
+          send your data out after the assistant has read a web page or an email.</p>
+      </div>
+
+      <div class="settings-panel" data-panel="account" role="tabpanel" hidden>
+        <h3>Account</h3>
+        <p class="muted small" id="account-email"></p>
+        <div class="account-actions">
+          <button class="link-btn" id="logout">Log out</button>
+          <button class="link-btn danger" id="delete-account">Delete account</button>
+        </div>
+        <p class="muted small">Deleting erases your chats, files, memory, schedules, connections and cloud computer.</p>
+        <p class="legal-links small"><a href="/privacy" target="_blank">Privacy</a> · <a href="/terms" target="_blank">Terms</a></p>
+      </div>
+    </div>
   </dialog>
 
   <!-- Pairing "My computer": the one command to run there. -->

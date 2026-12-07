@@ -14,6 +14,8 @@ async function openSettings() {
   els.notify.hidden = !("Notification" in window) || Notification.permission !== "default";
   els.memoryList.replaceChildren();
   els.taskList.replaceChildren();
+  document.getElementById("account-email").textContent = `Signed in as ${state.me.email}`;
+  showTab("general");
   els.settings.showModal();
   closeSidebar();
 
@@ -26,6 +28,16 @@ async function openSettings() {
   fillList(els.memoryList, memories, "Nothing yet. Tell it about yourself and it will remember.",
     (m) => m.fact, "Forget", (m) => api(`/api/memories/${m.id}`, { method: "DELETE" }));
 }
+
+// Tabs down the side (across the top on a phone), each with one panel.
+const tabs = els.settings.querySelectorAll('[role="tab"]');
+
+function showTab(name) {
+  tabs.forEach((t) => t.setAttribute("aria-selected", String(t.dataset.tab === name)));
+  els.settings.querySelectorAll(".settings-panel").forEach((p) => (p.hidden = p.dataset.panel !== name));
+}
+
+tabs.forEach((t) => (t.onclick = () => showTab(t.dataset.tab)));
 
 // A list of items, each with a button that removes it.
 function fillList(list, items, emptyText, text, action, remove) {
