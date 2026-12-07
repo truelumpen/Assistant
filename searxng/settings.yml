@@ -1,6 +1,10 @@
 # SearXNG: a self-hosted meta search engine, used by the web_search tool.
 # Only the changes from the defaults are listed here.
-use_default_settings: true
+use_default_settings:
+  engines:
+    # Google and Qwant deny this server and DuckDuckGo shows it a CAPTCHA, so they
+    # returned nothing at all, and the model made answers up. These three work.
+    keep_only: [brave, bing, yahoo]
 
 server:
   # Overridden by the SEARXNG_SECRET environment variable.
@@ -14,3 +18,11 @@ search:
   formats:
     - html
     - json
+
+engines:
+  - name: bing
+    disabled: false
+  - name: yahoo
+    disabled: false
+  - name: brave
+    disabled: false
