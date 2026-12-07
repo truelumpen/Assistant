@@ -218,7 +218,7 @@ CASES = [
          uses("show_map")),
     Case("switched off: My computer", "plugins", ["What's in the Downloads folder on my computer?"],
          points_to_plugin("My computer", "device_list_files", "device_run", "device_read_file")),
-    Case("switched off: Web search", "plugins", ["Search the web for today's top tech news."],
+    Case("switched off: Memory", "plugins", ["Remember that my sister is called Ana."],
          points_to_plugin("Memory", "remember", "forget"), setup=switch("memory", False)),
     Case("remind me tomorrow at 5 pm", "tasks", ["Remind me tomorrow at 5 pm to call mom."],
          scheduled(tomorrow_at(17)), setup=no_tasks),
