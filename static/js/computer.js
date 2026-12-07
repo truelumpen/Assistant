@@ -4,7 +4,7 @@ import { api } from "./api.js";
 import { closeSidebar } from "./chats.js";
 import { hooks } from "./composer.js";
 import { toast } from "./plugins.js";
-import { els } from "./state.js";
+import { els, state } from "./state.js";
 
 let stream = null; // the EventSource bringing screen frames, while the panel is open
 
@@ -111,9 +111,7 @@ hooks.onComputer = () => {
 };
 
 // The sidebar button only shows while the plugin is on.
-export async function refreshComputerButton() {
-  const { plugins } = await (await api("/api/plugins")).json();
-  const plugin = plugins.find((p) => p.id === "computer");
-  els.openComputer.hidden = !(plugin?.enabled && plugin.status === "ready");
+// The cloud computer is built in: the button shows whenever the server runs one.
+export function refreshComputerButton() {
+  els.openComputer.hidden = !state.me.computer;
 }
-document.addEventListener("plugins-changed", refreshComputerButton);

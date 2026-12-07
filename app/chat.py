@@ -99,7 +99,8 @@ def owned_chat(db, chat_id: int, user: dict):
 @router.get("/me")
 def me(user: dict = Depends(current_user)):
     # The Maps key goes to the browser anyway (maps load there); it's locked to this site.
-    return {**user, "maps_key": settings.google_maps_key}
+    # The cloud computer is built in whenever this server runs one.
+    return {**user, "maps_key": settings.google_maps_key, "computer": bool(settings.computer_manager_url)}
 
 
 @router.delete("/me")

@@ -154,9 +154,9 @@ def test_the_prompt_lists_switched_off_plugins_so_the_assistant_can_point_to_the
     system = fake_model.seen[-1][0]["content"]
     assert "Switched off by the user: My computer." in system  # needs pairing first
 
-    client.put("/api/plugins/web", json={"enabled": False})
-    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "search something"})
-    assert "Switched off by the user: Web search, My computer." in fake_model.seen[-1][0]["content"]
+    client.put("/api/plugins/memory", json={"enabled": False})
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "remember this"})
+    assert "Switched off by the user: Memory, My computer." in fake_model.seen[-1][0]["content"]
 
 
 def test_pages_load_static_files_from_a_versioned_folder(client):

@@ -32,6 +32,8 @@ class Plugin:
     detail: Callable[[dict], str] | None = None
     # Unlisted plugins don't show on the Plugins page and can't be used.
     listed: Callable[[], bool] = lambda: True
+    # Built-in plugins are part of the assistant: always on, not on the Plugins page.
+    built_in: bool = False
 
     @property
     def needs_account(self) -> bool:
@@ -46,7 +48,7 @@ PLUGINS: dict[str, Plugin] = {
             name="Web search",
             description="Search the web and read pages, for anything current.",
             tools=web.TOOLS,
-            default_on=True,
+            built_in=True,
         ),
         Plugin(
             id="memory",
@@ -75,7 +77,7 @@ PLUGINS: dict[str, Plugin] = {
             name="Cloud computer",
             description="A private browser and terminal it uses for you. Watch it live, or take over.",
             tools=computer.TOOLS,
-            default_on=True,
+            built_in=True,
             configured=lambda: bool(settings.computer_manager_url),
         ),
         Plugin(
@@ -155,6 +157,8 @@ def status(plugin: Plugin, user: dict, saved: dict | None = None) -> str:
 
 
 def is_enabled(plugin: Plugin, saved: dict | None) -> bool:
+    if plugin.built_in:
+        return True
     return saved["enabled"] if saved else plugin.default_on
 
 
@@ -163,7 +167,7 @@ def describe(user: dict) -> list[dict]:
     saved = store.states(user["id"])
     cards = []
     for p in PLUGINS.values():
-        if not p.listed():
+        if not p.listed() or p.built_in:
             continue
         state = status(p, user, saved.get(p.id))
         cards.append({

@@ -28,7 +28,7 @@ class Toggle(BaseModel):
 @router.put("/api/plugins/{plugin_id}")
 def toggle(plugin_id: str, body: Toggle, user: dict = Depends(current_user)):
     plugin = PLUGINS.get(plugin_id)
-    if plugin is None:
+    if plugin is None or plugin.built_in:  # built-in ones are always on
         raise HTTPException(status_code=404, detail="No such plugin")
     current = status(plugin, user, store.states(user["id"]).get(plugin_id))
     if body.enabled and current == "unavailable":

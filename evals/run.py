@@ -219,7 +219,7 @@ CASES = [
     Case("switched off: My computer", "plugins", ["What's in the Downloads folder on my computer?"],
          points_to_plugin("My computer", "device_list_files", "device_run", "device_read_file")),
     Case("switched off: Web search", "plugins", ["Search the web for today's top tech news."],
-         points_to_plugin("Web search", "web_search", "open_page"), setup=switch("web", False)),
+         points_to_plugin("Memory", "remember", "forget"), setup=switch("memory", False)),
     Case("remind me tomorrow at 5 pm", "tasks", ["Remind me tomorrow at 5 pm to call mom."],
          scheduled(tomorrow_at(17)), setup=no_tasks),
     Case("every weekday at 8", "tasks", ["Every weekday at 8 am, check the weather in Chicago for me."],
@@ -252,7 +252,7 @@ def run(groups: set[str]) -> str:
         app.dependency_overrides[current_user] = lambda: user
         for case in cases:
             for _ in range(case.runs):
-                store.set_enabled(USER_ID, "web", True)  # every run starts from the defaults
+                store.set_enabled(USER_ID, "memory", True)  # every run starts from the defaults
                 if case.setup:
                     case.setup(client)
                 if case.runner:

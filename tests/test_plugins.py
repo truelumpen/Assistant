@@ -37,7 +37,7 @@ def by_id(client) -> dict:
 
 def test_core_plugins_are_on_and_account_plugins_off(client, alice, google_configured):
     plugins = by_id(client)
-    assert plugins["web"]["enabled"] and plugins["web"]["status"] == "ready"
+    assert "web" not in plugins  # built in: always on, not on the page
     assert plugins["memory"]["enabled"]
     assert not plugins["google_calendar"]["enabled"]
     assert plugins["google_calendar"]["status"] == "needs_connect"
@@ -46,22 +46,23 @@ def test_core_plugins_are_on_and_account_plugins_off(client, alice, google_confi
 
 
 def test_a_switched_off_plugins_tool_says_so_instead_of_running(client, alice, fake_model, monkeypatch):
-    from app.tools import web
+    from app.tools import memory
 
     async def must_not_run(*args, **kwargs):
         raise AssertionError("the real search ran")
 
-    monkeypatch.setattr(web, "search", must_not_run, raising=False)
-    client.put("/api/plugins/web", json={"enabled": False})
-    fake_model.rounds = [[{"name": "web_search", "arguments": {"query": "news"}}], ["Switch on Web search."]]
+    monkeypatch.setattr(memory, "remember", must_not_run)
+    client.put("/api/plugins/memory", json={"enabled": False})
+    fake_model.rounds = [[{"name": "remember", "arguments": {"fact": "Likes tea"}}], ["Switch on Memory."]]
     chat = client.post("/api/chats").json()
-    events = read_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "news?"}))
+    events = read_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "I like tea"}))
 
     # The model still sees the tool, so it picks the right one; the call only reports that it's off.
-    assert "web_search" in fake_model.tool_names[0]
-    assert {"type": "tool_start", "label": "Web search is off", "computer": False} in events
+    assert "remember" in fake_model.tool_names[0]
+    assert {"type": "tool_start", "label": "Memory is off", "computer": False} in events
     result = fake_model.seen[1][-1]
-    assert result["role"] == "tool" and "Web search plugin is off" in result["content"]
+    assert result["role"] == "tool" and "Memory plugin is off" in result["content"]
+    assert client.get("/api/memories").json() == []
 
 
 def test_switching_on_an_unconnected_plugin_asks_to_connect(client, alice, google_configured):

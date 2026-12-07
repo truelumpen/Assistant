@@ -37,9 +37,10 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
   wakes, marked late (`app/tools/tasks.py`, `app/scheduler.py`).
 - **Settings.** A default prompt added to every chat, the scheduled tasks, and a
   System/Light/Dark theme built on CSS `light-dark()` colours.
-- **Plugins.** Users switch on what the assistant may use. Everything that needs
-  no account is on by default: web search, memory, Maps (a Google Maps Embed of a
-  place or route, kept with the message) and the cloud computer. A switched-off
+- **Plugins.** Web search and the cloud computer are built in and always on.
+  Users switch the rest on or off. Everything that needs no account is on by
+  default: memory, scheduled tasks and Maps (a Google Maps Embed of a place or
+  route, kept with the message). A switched-off
   plugin's tools stay visible to the model but only answer "this is off", so the
   assistant replies with one line saying what to switch on instead of improvising
   with other tools. Google Calendar, Gmail, Google Drive (`drive.file`:

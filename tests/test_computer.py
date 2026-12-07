@@ -50,17 +50,20 @@ def test_run_command_reports_exit_code(fake_manager):
     assert asyncio.run(computer.run_command(USER, "echo hello")) == "Exit code: 0\nhello\n"
 
 
-def test_live_view_needs_the_plugin_switched_on(client, alice, monkeypatch):
-    monkeypatch.setattr(settings, "computer_manager_url", "http://manager")
-    client.put("/api/plugins/computer", json={"enabled": False})
+def test_live_view_needs_a_computer_on_this_server(client, alice, monkeypatch):
+    monkeypatch.setattr(settings, "computer_manager_url", "")
     assert client.get("/api/computer/view").status_code == 403
     assert client.post("/api/computer/input", json={"kind": "key", "key": "Enter"}).status_code == 403
 
 
-def test_computer_plugin_is_on_by_default_and_hidden_without_a_manager(client, alice, monkeypatch):
+def test_the_cloud_computer_is_built_in_when_the_server_runs_one(client, alice, monkeypatch):
+    from app.plugins.registry import tools_for
+
     monkeypatch.setattr(settings, "computer_manager_url", "")
-    plugins = {p["id"]: p for p in client.get("/api/plugins").json()["plugins"]}
-    assert plugins["computer"]["status"] == "unavailable"
+    assert "browser_open" not in tools_for(alice) and not client.get("/api/me").json()["computer"]
     monkeypatch.setattr(settings, "computer_manager_url", "http://manager")
-    plugins = {p["id"]: p for p in client.get("/api/plugins").json()["plugins"]}
-    assert plugins["computer"]["status"] == "ready" and plugins["computer"]["enabled"]
+    assert "browser_open" in tools_for(alice) and client.get("/api/me").json()["computer"]
+    # Not on the Plugins page, and it can't be switched off.
+    assert "computer" not in {p["id"] for p in client.get("/api/plugins").json()["plugins"]}
+    assert client.put("/api/plugins/computer", json={"enabled": False}).status_code == 404
+    assert "browser_open" in tools_for(alice)
