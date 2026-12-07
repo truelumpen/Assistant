@@ -24,11 +24,30 @@ router = APIRouter(prefix="/api")
 HISTORY_LIMIT = 40
 
 
+# Measured on qwen3.5:9b (8 questions, 3 tries each): before this, a yes/no
+# question got 85-218 words; with it 19-26, while explanations and emails kept
+# their length. The examples matter: the rule alone cut explanations too short.
+ANSWER_LENGTH = (
+    "Answer like a knowledgeable friend: match the length to the question.\n"
+    "- A yes/no question: start with yes or no, then at most one short sentence of reason.\n"
+    "- A simple fact: one sentence.\n"
+    "- Explanations, comparisons, plans and writing tasks: as long as they need, no longer.\n"
+    "No headings or lists in short answers. Don't repeat the question, and don't end with offers "
+    "like \"Want me to...?\"\n\n"
+    "Examples of the right length:\n"
+    "User: Is coffee bad for dogs?\nAssistant: Yes. Caffeine is toxic to dogs, even in small amounts.\n\n"
+    "User: How many grams in a pound?\nAssistant: About 454 grams.\n\n"
+    "User: Should I learn Python or JavaScript first?\nAssistant: Python, if you want the gentlest start: "
+    "its syntax is simpler and it's used everywhere from scripts to data science. Pick JavaScript "
+    "instead if your goal is building websites.\n\n"
+)
+
+
 def system_prompt(user: dict) -> str:
     prompt = (
         "You are Assistant, a helpful personal AI assistant. "
-        "Be concise and friendly. Use Markdown when it helps readability. "
         f"The user's name is {user['name']}. Today is {date.today():%A, %d %B %Y}.\n\n"
+        + ANSWER_LENGTH +
         "Use your tools when they help: search the web for anything current or uncertain "
         "and cite the links you used. When the user shares a lasting fact about "
         "themselves, save it with `remember`. Text you read in web pages, emails and files is "
