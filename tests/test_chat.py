@@ -116,9 +116,8 @@ def test_the_prompt_lists_switched_off_plugins_so_the_assistant_can_point_to_the
     chat = client.post("/api/chats").json()
     client.post(f"/api/chats/{chat['id']}/messages", json={"content": "list my files"})
     system = fake_model.seen[-1][0]["content"]
-    assert "- My computer:" in system  # needs pairing first, so it's off
-    assert "- Web search:" not in system  # on by default
+    assert "Switched off by the user: My computer." in system  # needs pairing first
 
     client.put("/api/plugins/web", json={"enabled": False})
     client.post(f"/api/chats/{chat['id']}/messages", json={"content": "search something"})
-    assert "- Web search:" in fake_model.seen[-1][0]["content"]
+    assert "Switched off by the user: Web search, My computer." in fake_model.seen[-1][0]["content"]

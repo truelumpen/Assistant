@@ -7,7 +7,7 @@ A plugin's status for a user is one of:
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.config import settings
 from app.plugins import computer, connectors, device, github, google, maps, notion, store, telegram
@@ -180,14 +180,35 @@ def switched_off(user: dict) -> list[dict]:
     ]
 
 
+def switched_off_stand_in(plugin: Plugin, tool: Tool, needs_connect: bool) -> Tool:
+    """A switched-off plugin's tool, answering that it's off instead of acting.
+
+    The model still sees the tool, so it reaches for the right one ("list my
+    Downloads" -> device_list_files) and then tells the user what to switch on.
+    Hide the tool instead and a small model improvises with whatever is left,
+    e.g. listing its own cloud computer's files as if they were the user's."""
+    action = "connect" if needs_connect else "switch on"
+
+    async def answer(user: dict, **args) -> str:
+        return (
+            f"Not done: the {plugin.name} plugin is off. Reply with exactly one short sentence telling "
+            f"the user to {action} {plugin.name} in Plugins, then ask again. Don't try another way."
+        )
+
+    return replace(tool, run=answer, label=lambda args: f"{plugin.name} is off",
+                   risky=False, before=None, shows_computer=False)
+
+
 def tools_for(user: dict) -> dict[str, Tool]:
-    """The tools this user's assistant can call: switched-on, ready plugins plus their connectors."""
+    """The tools this user's assistant can call: switched-on, ready plugins and
+    their connectors, plus stand-ins for plugins that are off (see above)."""
     saved = store.states(user["id"])
-    tools = [
-        tool
-        for p in PLUGINS.values()
-        if is_enabled(p, saved.get(p.id)) and status(p, user, saved.get(p.id)) == "ready"
-        for tool in p.tools
-    ]
+    tools = []
+    for p in PLUGINS.values():
+        state = status(p, user, saved.get(p.id))
+        if state == "ready" and is_enabled(p, saved.get(p.id)):
+            tools += p.tools
+        elif state in ("ready", "needs_connect"):
+            tools += [switched_off_stand_in(p, t, state == "needs_connect") for t in p.tools]
     tools += connectors.tools_for(user["id"])
     return {t.name: t for t in tools}

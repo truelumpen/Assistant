@@ -1,4 +1,5 @@
 import asyncio
+import json
 import time
 from urllib.parse import parse_qs, urlsplit
 
@@ -26,6 +27,10 @@ def test_google_plugins_stay_hidden_until_the_app_is_published(client, alice, go
     assert client.get("/plugins/gmail/connect", follow_redirects=False).headers["location"].startswith("/?plugin_error")
 
 
+def read_events(resp) -> list[dict]:
+    return [json.loads(line[6:]) for line in resp.text.split("\n\n") if line.startswith("data: ")]
+
+
 def by_id(client) -> dict:
     return {p["id"]: p for p in client.get("/api/plugins").json()["plugins"]}
 
@@ -40,15 +45,23 @@ def test_core_plugins_are_on_and_account_plugins_off(client, alice, google_confi
     assert plugins["gmail"]["status"] == "needs_connect"
 
 
-def test_switching_a_plugin_off_hides_its_tools_from_the_model(client, alice, fake_model):
-    chat = client.post("/api/chats").json()
-    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "hi"})
-    assert "web_search" in fake_model.tool_names[-1]
+def test_a_switched_off_plugins_tool_says_so_instead_of_running(client, alice, fake_model, monkeypatch):
+    from app.tools import web
 
+    async def must_not_run(*args, **kwargs):
+        raise AssertionError("the real search ran")
+
+    monkeypatch.setattr(web, "search", must_not_run, raising=False)
     client.put("/api/plugins/web", json={"enabled": False})
-    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "hi again"})
-    assert "web_search" not in fake_model.tool_names[-1]
-    assert "remember" in fake_model.tool_names[-1]
+    fake_model.rounds = [[{"name": "web_search", "arguments": {"query": "news"}}], ["Switch on Web search."]]
+    chat = client.post("/api/chats").json()
+    events = read_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "news?"}))
+
+    # The model still sees the tool, so it picks the right one; the call only reports that it's off.
+    assert "web_search" in fake_model.tool_names[0]
+    assert {"type": "tool_start", "label": "Web search is off", "computer": False} in events
+    result = fake_model.seen[1][-1]
+    assert result["role"] == "tool" and "Web search plugin is off" in result["content"]
 
 
 def test_switching_on_an_unconnected_plugin_asks_to_connect(client, alice, google_configured):

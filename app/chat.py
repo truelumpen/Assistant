@@ -58,16 +58,15 @@ def system_prompt(user: dict) -> str:
         "Don't narrate each step: the user sees your steps live. Write more only when asked for detail.\n"
         "- To do anything on a website (log in, search a shop, buy, fill in a form), use the browser_ "
         "tools of your cloud computer. web_search and open_page only read pages; they can't click or log in.\n"
+        "- Your cloud computer (browser_ tools, run_command) is your own machine in the cloud. The user's "
+        "own computer and files are only reachable with the device_ tools.\n"
         "- Something is done only when a tool did it and succeeded. Never say you did something you "
         "haven't done with a tool. After an important step, like a purchase, check the page shows it worked."
     )
     if off := switched_off(user):
-        prompt += (
-            "\n\nThese plugins are switched off, so you don't have their tools:\n"
-            + "".join(f"- {p['name']}: {p['description']}\n" for p in off)
-            + "If the user asks for something one of them does, don't try another way and don't explain. "
-            "Reply with one sentence only, like: \"Switch on **My computer** in Plugins, then ask me again.\""
-        )
+        # Their tools answer "switched off" (see registry); naming them here also
+        # keeps the model from using its cloud computer as the user's computer.
+        prompt += "\n\nSwitched off by the user: " + ", ".join(p["name"] for p in off) + "."
     if facts := recall(user["id"]):
         prompt += "\n\nWhat you remember about the user (id: fact):\n"
         prompt += "\n".join(f"- {m['id']}: {m['fact']}" for m in facts)
