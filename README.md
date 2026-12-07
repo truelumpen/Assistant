@@ -16,7 +16,7 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
 ```
 
 - **Agent loop.** The model can call tools. Their results go back to the model,
-  and it keeps going until it can answer, up to six rounds (`app/agent.py`).
+  and it keeps going until it can answer, up to twelve rounds (`app/agent.py`).
   Each tool is a small async function with a description (`app/tools/`).
 - **Approval gate.** Tools that act on the world are marked `risky`. In
   "Ask me first" mode the reply pauses on an Allow/Deny card until the user
@@ -80,8 +80,16 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
   beside your apps; in sway, float it with
   `for_window [title="^Assistant mini$"] floating enable, sticky enable`.
 - **Safe web reading.** `open_page` refuses localhost and private-network
-  addresses, including through redirects, so the server can't be turned
-  against its own network.
+  addresses, including through redirects, and connects to the very address it
+  checked (no DNS rebinding), so the server can't be turned against its own network.
+- **Prompt injection.** Once text from outside (a page, an email, a file) is in
+  a chat, the ways to send data out need approval: a link that didn't appear in
+  the chat or a tool's result, typing text the user didn't write, commands, and
+  saving to memory or the schedule (`app/agent.py`). Replies can't load images
+  from other sites (a CSP, and such images become links).
+- **Facts.** Questions like "how many…", "when…", "who…" get a note, for the
+  model only, to search before answering: from memory, the 9B model invents
+  counts and dates.
 - **One GPU, many users.** A small gate lets two replies generate at once and
   queues eight more. Anyone past that is told it's busy instead of the server
   falling over (`app/llm.py`).
