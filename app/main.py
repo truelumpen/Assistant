@@ -1,11 +1,12 @@
 """The web app: pages, API routes and the session cookie."""
 
 import asyncio
+import hashlib
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -16,6 +17,17 @@ from app.plugins import routes as plugin_routes
 from app.plugins import telegram
 
 STATIC = Path(__file__).parent.parent / "static"
+# A fingerprint of every static file. Pages load them from /static/<VERSION>/..., so a
+# deploy changes every address and browsers can't run yesterday's script from their cache
+# (Cloudflare tells them to keep static files for 4 hours, whatever we send).
+VERSION = hashlib.sha256(
+    b"".join(p.read_bytes() for p in sorted(STATIC.rglob("*")) if p.is_file())
+).hexdigest()[:10]
+
+
+def page(name: str) -> HTMLResponse:
+    html = (STATIC / name).read_text().replace('"/static/', f'"/static/{VERSION}/')
+    return HTMLResponse(html)
 
 
 @asynccontextmanager
@@ -41,39 +53,31 @@ app.include_router(chat.router)
 app.include_router(uploads.router)
 app.include_router(voice.router)
 app.include_router(plugin_routes.router)
+# Relative imports inside the scripts stay under the same versioned folder.
+app.mount(f"/static/{VERSION}", StaticFiles(directory=STATIC), name="versioned")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
-
-
-@app.middleware("http")
-async def revalidate_static(request: Request, call_next):
-    # Browsers must check for a newer copy on every load (a cheap 304 when nothing changed),
-    # so a deploy shows up at once instead of after Cloudflare's 4-hour default.
-    response = await call_next(request)
-    if request.url.path.startswith("/static/"):
-        response.headers["Cache-Control"] = "no-cache"
-    return response
 
 
 @app.get("/")
 def index(request: Request):
     if "user_id" not in request.session:
         return RedirectResponse("/login")
-    return FileResponse(STATIC / "index.html")
+    return page("index.html")
 
 
 @app.get("/login")
 def login_page():
-    return FileResponse(STATIC / "login.html")
+    return page("login.html")
 
 
 @app.get("/privacy")
 def privacy_page():
-    return FileResponse(STATIC / "privacy.html")
+    return page("privacy.html")
 
 
 @app.get("/terms")
 def terms_page():
-    return FileResponse(STATIC / "terms.html")
+    return page("terms.html")
 
 
 @app.get("/api/contact")
