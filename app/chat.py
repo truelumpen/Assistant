@@ -14,6 +14,7 @@ from app import agent, approvals, llm
 from app.auth import current_user
 from app.config import settings
 from app.db import get_db
+from app.plugins.registry import switched_off
 from app.tools.memory import recall
 from app.uploads import get_uploads, read_image, save_file, upload_dir
 
@@ -58,9 +59,15 @@ def system_prompt(user: dict) -> str:
         "- To do anything on a website (log in, search a shop, buy, fill in a form), use the browser_ "
         "tools of your cloud computer. web_search and open_page only read pages; they can't click or log in.\n"
         "- Something is done only when a tool did it and succeeded. Never say you did something you "
-        "haven't done with a tool. After an important step, like a purchase, check the page shows it worked.\n"
-        "- If a task needs a tool you don't have, say which plugin to switch on in Plugins."
+        "haven't done with a tool. After an important step, like a purchase, check the page shows it worked."
     )
+    if off := switched_off(user):
+        prompt += (
+            "\n\nThese plugins are switched off, so you don't have their tools:\n"
+            + "".join(f"- {p['name']}: {p['description']}\n" for p in off)
+            + "If the user asks for something one of them does, don't try another way and don't explain. "
+            "Reply with one sentence only, like: \"Switch on **My computer** in Plugins, then ask me again.\""
+        )
     if facts := recall(user["id"]):
         prompt += "\n\nWhat you remember about the user (id: fact):\n"
         prompt += "\n".join(f"- {m['id']}: {m['fact']}" for m in facts)

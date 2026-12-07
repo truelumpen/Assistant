@@ -52,14 +52,15 @@ def test_run_command_reports_exit_code(fake_manager):
 
 def test_live_view_needs_the_plugin_switched_on(client, alice, monkeypatch):
     monkeypatch.setattr(settings, "computer_manager_url", "http://manager")
+    client.put("/api/plugins/computer", json={"enabled": False})
     assert client.get("/api/computer/view").status_code == 403
     assert client.post("/api/computer/input", json={"kind": "key", "key": "Enter"}).status_code == 403
 
 
-def test_computer_plugin_is_off_by_default_and_hidden_without_a_manager(client, alice, monkeypatch):
+def test_computer_plugin_is_on_by_default_and_hidden_without_a_manager(client, alice, monkeypatch):
     monkeypatch.setattr(settings, "computer_manager_url", "")
     plugins = {p["id"]: p for p in client.get("/api/plugins").json()["plugins"]}
     assert plugins["computer"]["status"] == "unavailable"
     monkeypatch.setattr(settings, "computer_manager_url", "http://manager")
     plugins = {p["id"]: p for p in client.get("/api/plugins").json()["plugins"]}
-    assert plugins["computer"]["status"] == "ready" and not plugins["computer"]["enabled"]
+    assert plugins["computer"]["status"] == "ready" and plugins["computer"]["enabled"]

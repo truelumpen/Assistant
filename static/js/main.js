@@ -7,6 +7,7 @@ import { els, state } from "./state.js";
 import { refreshComputerButton } from "./computer.js";
 import { startMini } from "./mini.js";
 import { handleReturnFromConnect } from "./plugins.js";
+import "./examples.js";
 import "./settings.js";
 import "./voice.js";
 

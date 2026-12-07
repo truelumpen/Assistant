@@ -68,6 +68,7 @@ PLUGINS: dict[str, Plugin] = {
             name="Cloud computer",
             description="A private browser and terminal it uses for you. Watch it live, or take over.",
             tools=computer.TOOLS,
+            default_on=True,
             configured=lambda: bool(settings.computer_manager_url),
         ),
         Plugin(
@@ -168,6 +169,15 @@ def describe(user: dict) -> list[dict]:
             "detail": p.detail(user) if p.detail and state == "ready" else "",
         })
     return cards
+
+
+def switched_off(user: dict) -> list[dict]:
+    """Plugins this user could use but hasn't switched on or connected yet, so the
+    assistant can point to them instead of trying something it has no tool for."""
+    return [
+        card for card in describe(user)
+        if card["status"] == "needs_connect" or (card["status"] == "ready" and not card["enabled"])
+    ]
 
 
 def tools_for(user: dict) -> dict[str, Tool]:

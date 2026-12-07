@@ -76,6 +76,28 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .messages > * { max-width: 720px; margin-left: auto; margin-right: auto; }
 
 .empty { height: 100%; display: grid; place-items: center; text-align: center; }
+.empty-inner { width: 100%; min-width: 0; }
+
+/* Example prompts: a row that drifts left forever; hovering or focusing stops it. */
+.examples {
+  margin-top: 28px; overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+}
+.examples-track { display: flex; gap: 12px; width: max-content; animation: drift 60s linear infinite; }
+.examples:hover .examples-track, .examples:focus-within .examples-track { animation-play-state: paused; }
+@keyframes drift { to { transform: translateX(calc(-50% - 6px)); } }
+.example {
+  width: 230px; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px;
+  padding: 12px 14px; text-align: left; font: inherit; font-size: 0.9rem; line-height: 1.4;
+  color: var(--text); background: var(--panel); border: 1px solid var(--border);
+  border-radius: 14px; cursor: pointer;
+}
+.example:hover { border-color: #c9c9cf; }
+.example-tool { font-size: 0.75rem; font-weight: 600; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) {
+  .examples { overflow-x: auto; }
+  .examples-track { animation: none; }
+}
 .empty h1 { font-size: 1.8rem; font-weight: 600; letter-spacing: -0.02em; }
 
 .msg { margin-bottom: 20px; line-height: 1.6; overflow-wrap: anywhere; }
