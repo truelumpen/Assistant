@@ -4,23 +4,36 @@ import { api, errorMessage } from "./api.js";
 import { closeSidebar } from "./chats.js";
 import { els } from "./state.js";
 
-// Simple line icons (inner SVG paths, 24x24 grid), so cards look the same on every device.
+// Line icons (inner SVG paths, 24x24 grid) for Assistant's own plugins.
 const ICONS = {
   web: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   memory: '<path d="M12 3a6 6 0 0 0-4 10.5V17h8v-3.5A6 6 0 0 0 12 3z"/><path d="M9 21h6"/>',
-  google_calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
-  gmail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
-  google_drive: '<path d="M8 3h8l6 11-4 7H6l-4-7z"/><path d="M8 3l6 11h8M2 14h12l-4 7"/>',
-  maps: '<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',
-  github: '<circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10c0 4-6 3-10.5 6.5"/>',
-  notion: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/>',
-  telegram: '<path d="M21 4 3 11l6 2 2 6 3-4 5 4z"/><path d="m9 13 8-6"/>',
   computer: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M7 8h4M7 11h7"/><path d="M8 20h8M12 16v4"/>',
   device: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 8l3 2.5L8 13M13 13h3"/><path d="M6 20h12"/>',
   default: '<path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/>',
 };
 
+// Official logos for the brands, served from /static/icons.
+const LOGOS = {
+  google_calendar: "google_calendar.png",
+  gmail: "gmail.png",
+  google_drive: "google_drive.png",
+  maps: "maps.png",
+  github: "github.svg",
+  notion: "notion.svg",
+  telegram: "telegram.svg",
+};
+
 function icon(id) {
+  if (LOGOS[id]) {
+    const el = document.createElement("span");
+    el.className = "plugin-icon logo";
+    const img = document.createElement("img");
+    img.src = `/static/icons/${LOGOS[id]}`;
+    img.alt = "";
+    el.append(img);
+    return el;
+  }
   const svg = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[id] ?? ICONS.default}</svg>`;
   const el = document.createElement("span");
