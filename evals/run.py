@@ -162,10 +162,12 @@ def contains(*needles: str):
 
 
 def counts_any(right: tuple, *wrong: str):
-    """A count of real things: right only if the reply has the right number and no wrong one."""
+    """A count of real things: right if the reply's first number is the right one
+    ("three Iron Man movies; Tony Stark is in six others" is right)."""
     def check(r: Reply):
         words = r.text.lower().replace(",", " ").replace(".", " ").replace(":", " ").split()
-        ok = any(x in words for x in right) and not any(w in words for w in wrong)
+        first = next((w for w in words if w in right or w in wrong), None)
+        ok = first in right
         return ok, f"tools: {r.tools or 'none'}; {r.text[:90]!r}"
     return check
 
