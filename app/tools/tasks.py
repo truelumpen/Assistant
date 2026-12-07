@@ -56,17 +56,66 @@ def next_run(due: datetime, repeat: str, user: dict, after: datetime) -> datetim
             return moment
 
 
-async def schedule_task(user: dict, task: str, time: str, repeat: str = "") -> str:
+WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+
+def parse_clock(text: str) -> tuple[int, int]:
+    """'17:00', '5 pm', '5:30pm', '9' -> (hour, minute)."""
+    text = text.strip().lower().replace(".", "")
+    pm, am = text.endswith("pm"), text.endswith("am")
+    text = text.removesuffix("pm").removesuffix("am").strip()
+    hour, _, minute = text.partition(":")
+    hour, minute = int(hour), int(minute or 0)
+    if pm and hour < 12:
+        hour += 12
+    if am and hour == 12:
+        hour = 0
+    if not (0 <= hour < 24 and 0 <= minute < 60):
+        raise ValueError(text)
+    return hour, minute
+
+
+def resolve(user: dict, day: str, time: str, in_minutes: int | None, repeat: str) -> datetime:
+    """Turns what the model says ("tomorrow", "17:00") into the moment to run.
+    Date arithmetic stays here: small models get "tomorrow" wrong."""
+    now = now_for(user)
+    if in_minutes:
+        return now + timedelta(minutes=int(in_minutes))
+    if "T" in time or len(time) > 8:  # a full date and time
+        return datetime.fromisoformat(time.strip().replace(" ", "T")).replace(tzinfo=zone(user))
+    hour, minute = parse_clock(time)
+    day = (day or "today").strip().lower()
+    today = now.date()
+    if day == "today":
+        date = today
+    elif day == "tomorrow":
+        date = today + timedelta(days=1)
+    elif day in WEEKDAYS:
+        date = today + timedelta(days=(WEEKDAYS.index(day) - today.weekday()) % 7)
+    else:
+        date = datetime.fromisoformat(day).date()
+    moment = datetime(date.year, date.month, date.day, hour, minute, tzinfo=zone(user))
+    if day in WEEKDAYS and moment <= now:
+        moment += timedelta(days=7)  # "friday" said on a Friday evening: next week's
+    if repeat and (moment <= now or (repeat == "weekdays" and moment.weekday() >= 5)):
+        moment = next_run(moment, repeat, user, max(now, moment))  # the first run still to come
+    return moment
+
+
+async def schedule_task(
+    user: dict, task: str, time: str = "", day: str = "today", repeat: str = "", in_minutes: int | None = None
+) -> str:
     task, repeat = task.strip(), (repeat or "").strip().lower()
     if repeat in ("none", "once", "no"):
         repeat = ""
     if repeat not in REPEATS:
         return "Error: repeat must be one of daily, weekdays, weekly, or empty for once."
+    if not time and not in_minutes:
+        return "Error: give a time (HH:MM) or in_minutes."
     try:
-        local = datetime.fromisoformat(time.strip().replace(" ", "T"))
-    except ValueError:
-        return "Error: give the time as YYYY-MM-DD HH:MM, in the user's timezone."
-    moment = local.replace(tzinfo=zone(user)) if local.tzinfo is None else local
+        moment = resolve(user, day, time, in_minutes, repeat)
+    except (ValueError, TypeError):
+        return "Error: give day as today, tomorrow, a weekday or YYYY-MM-DD, and time as HH:MM."
     now = now_for(user)
     if moment < now - timedelta(minutes=1):
         return f"Error: that time has passed. It's now {describe(now, user)}."
@@ -79,7 +128,7 @@ async def schedule_task(user: dict, task: str, time: str, repeat: str = "") -> s
             (user["id"], task, to_stored(moment), repeat),
         ).fetchone()["id"]
     when = describe(moment, user) + ("" if not repeat else f", then {REPEATS[repeat]}")
-    return f"Scheduled (task {task_id}) for {when}. At that time it runs in a new chat."
+    return f"Scheduled (task {task_id}) for {when}. Tell the user this time."
 
 
 def user_tasks(user: dict) -> list[dict]:
@@ -124,14 +173,22 @@ TOOLS = [
                     "type": "string",
                     "description": "What to do then, as an instruction, e.g. 'Remind the user to call mom'",
                 },
-                "time": {"type": "string", "description": "When, in the user's timezone: YYYY-MM-DD HH:MM"},
+                "day": {
+                    "type": "string",
+                    "description": "today, tomorrow, a weekday (e.g. friday) or YYYY-MM-DD. Default today",
+                },
+                "time": {"type": "string", "description": "Time of day, 24-hour HH:MM, e.g. 17:00"},
+                "in_minutes": {
+                    "type": "integer",
+                    "description": "Instead of day and time, for 'in 20 minutes' or 'in 2 hours' (120)",
+                },
                 "repeat": {
                     "type": "string",
                     "enum": ["", "daily", "weekdays", "weekly"],
                     "description": "Empty for once",
                 },
             },
-            "required": ["task", "time"],
+            "required": ["task"],
         },
         run=schedule_task,
         label=lambda args: f"Scheduling: {args.get('task', '')}"[:80],

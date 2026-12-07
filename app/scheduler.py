@@ -56,7 +56,9 @@ async def run_task(row: dict, now: datetime) -> int | None:
     message = f"{SCHEDULED} {row['task']}"
     if now - due > LATE:
         message += f"\n(It was due {describe(due, user)}; the server was off, so it runs late.)"
-    history = [{"role": "system", "content": system_prompt(user)}, {"role": "user", "content": message}]
+    # The model also gets a nudge the chat doesn't show: small models otherwise chat on.
+    nudge = "\nDo it now. If it's a reminder, reply with only the reminder, in one short sentence."
+    history = [{"role": "system", "content": system_prompt(user)}, {"role": "user", "content": message + nudge}]
     reply, steps = "", []
     try:
         async for event in agent.run_turn(user, history, unattended=True):

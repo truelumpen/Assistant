@@ -69,7 +69,7 @@ def test_a_task_due_while_the_server_was_off_says_it_is_late(client, alice, fake
 
 
 def test_a_repeating_task_moves_to_its_next_time(client, alice, fake_model):
-    asyncio.run(tasks.schedule_task(alice, "Weather report", "2999-01-01 09:00", "daily"))
+    asyncio.run(tasks.schedule_task(alice, "Weather report", "2999-01-01 09:00", repeat="daily"))
     asyncio.run(scheduler.run_due(now=datetime(2999, 1, 1, 9, 1, tzinfo=UTC)))
     [task] = client.get("/api/tasks").json()
     assert task["when"] == "Wed 2 Jan, 09:00"
@@ -124,3 +124,23 @@ def test_default_prompt_and_timezone_are_saved_and_used(client, alice, fake_mode
     client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Hi"})
     system = fake_model.seen[-1][0]["content"]
     assert "Always answer in Spanish." in system and "Europe/Berlin" in system
+
+
+def test_the_server_works_out_the_date(monkeypatch):
+    user = {"id": 1, "timezone": "America/Chicago"}
+    # Pretend it's Monday 7 Dec 2026, 13:20 in Chicago.
+    now = datetime(2026, 12, 7, 13, 20, tzinfo=tasks.zone(user))
+    monkeypatch.setattr(tasks, "now_for", lambda u: now)
+
+    def at(**kw):
+        return tasks.describe(tasks.resolve(user, kw.get("day", "today"), kw.get("time", ""),
+                                            kw.get("in_minutes"), kw.get("repeat", "")), user)
+
+    assert at(day="tomorrow", time="17:00") == "Tue 8 Dec, 17:00"
+    assert at(day="tomorrow", time="5 pm") == "Tue 8 Dec, 17:00"
+    assert at(day="friday", time="09:30") == "Fri 11 Dec, 09:30"
+    assert at(day="monday", time="09:00") == "Mon 14 Dec, 09:00"  # this Monday's 9:00 has passed
+    assert at(in_minutes=20) == "Mon 7 Dec, 13:40"
+    # A repeating task whose time today has passed starts tomorrow.
+    assert at(time="08:00", repeat="weekdays") == "Tue 8 Dec, 08:00"
+    assert at(day="saturday", time="08:00", repeat="weekdays") == "Mon 14 Dec, 08:00"
