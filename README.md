@@ -28,9 +28,12 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
   when it supports vision. Voice clips are transcribed by Whisper on the CPU,
   which leaves all the VRAM for the chat model. The text lands in the message
   box so you can check it before sending (`app/uploads.py`, `app/voice.py`).
-- **Plugins.** Users switch on what the assistant may use: web search and memory
-  are on by default, and so are Maps (a Google Maps Embed of a place or route,
-  kept with the message). Google Calendar, Gmail, Google Drive (`drive.file`:
+- **Plugins.** Users switch on what the assistant may use. Everything that needs
+  no account is on by default: web search, memory, Maps (a Google Maps Embed of a
+  place or route, kept with the message) and the cloud computer. A switched-off
+  plugin's tools stay visible to the model but only answer "this is off", so the
+  assistant replies with one line saying what to switch on instead of improvising
+  with other tools. Google Calendar, Gmail, Google Drive (`drive.file`:
   only files it made), GitHub, Notion and Telegram are connected per user with
   OAuth (or a bot link) and start off. Tokens are
   encrypted at rest with Fernet and never reach the model. Any MCP server can be
@@ -77,6 +80,24 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
 - **Google sign-in** with a signed, 30-day session cookie (`app/auth.py`).
 - **No frontend build step.** Plain HTML, CSS and JavaScript (`static/`). Markdown is
   rendered with `marked` and sanitised with `DOMPurify`.
+
+## Evals
+
+Unit tests (`tests/`) check the code with a fake model. The evals (`evals/`)
+check the assistant as a whole: the real model, prompt and tools, scored
+automatically, each case run several times because the model samples. They
+cover answer length, tool choice, switched-off plugins and a full purchase on
+[Buysen](https://buysen.truelumpen.dev) with the cloud computer, which only
+passes if the purchase really shows on Buysen's own purchases page.
+
+```bash
+./evals/run.sh            # on the server; writes evals/results.md
+./evals/run.sh length     # one group: length, tools, plugins, computer
+```
+
+Latest: [`evals/results.md`](evals/results.md). The evals already earned their
+keep: they caught the model listing its own cloud computer's files when asked
+about the user's computer, which led to the "this is off" stand-in tools.
 
 ## Roadmap
 
