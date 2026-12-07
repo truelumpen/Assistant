@@ -10,6 +10,9 @@ class Seen:
     (base64 JPEG or PNG), e.g. a screenshot of the user's screen."""
     text: str
     images: list[str] = field(default_factory=list)
+    # Keep the image with the chat (e.g. a screenshot the user asked for).
+    # Otherwise it's shown live only, like each step's screenshot of their screen.
+    keep: bool = False
 
 
 @dataclass(frozen=True)

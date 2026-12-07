@@ -14,6 +14,11 @@ from app.tools.base import Seen, Shown, Tool
 
 log = logging.getLogger(__name__)
 
+ATTEMPTS = 3  # tries per round when the model garbles a tool call
+RETRY_NOTE = (
+    "(Note from the app, not the user: your last tool call was badly formatted, so it did not run. "
+    "Make the call again. Don't repeat what you already said.)"
+)
 MAX_ROUNDS = 12  # browsing takes many small steps; this still stops a model looping forever
 
 
@@ -24,7 +29,7 @@ async def run_turn(user: dict, messages: list[dict]) -> AsyncIterator[dict]:
 
     said_something = False  # text from an earlier round gets a paragraph break before the next
     for _ in range(MAX_ROUNDS):
-        for attempt in (1, 2):
+        for attempt in range(1, ATTEMPTS + 1):
             text, calls = "", []
             if llm.gate.must_wait():
                 yield {"type": "queued"}
@@ -43,10 +48,16 @@ async def run_turn(user: dict, messages: list[dict]) -> AsyncIterator[dict]:
                             calls.append(value)
                 break
             except llm.ModelOutputError as exc:
-                # A garbled tool call: ask once more, unless words already reached the user.
-                if text or attempt == 2:
+                # A garbled tool call. Ask again; if words already reached the user,
+                # keep them and tell the model its call didn't run, so it neither
+                # repeats itself nor believes the action happened.
+                if attempt == ATTEMPTS:
                     raise
                 log.warning("Retrying a round after bad model output: %s", exc)
+                if text:
+                    said_something = True
+                    messages.append({"role": "assistant", "content": text})
+                    messages.append({"role": "user", "content": RETRY_NOTE})
 
         said_something = said_something or bool(text)
         messages.append({"role": "assistant", "content": text, "tool_calls": calls})
@@ -109,14 +120,16 @@ async def run_tool(user: dict, tool: Tool | None, name: str, args: dict) -> Asyn
         log.warning("Tool %s failed: %r", name, exc)
         result, status = f"Error: {exc}", "error"
 
-    images, card = [], None
+    images, card, keep = [], None, False
     if isinstance(result, Seen):
-        result, images = result.text, result.images
+        result, images, keep = result.text, result.images, result.keep
     elif isinstance(result, Shown):
         result, card = result.text, result.card
     end = {"type": "tool_end", "status": status}
     if images:
         end["image"] = images[-1]  # the chat shows the user what the assistant saw
+        if keep:
+            end["keep"] = True
     if card:
         end["card"] = card
     yield end

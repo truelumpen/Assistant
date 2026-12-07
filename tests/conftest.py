@@ -27,8 +27,12 @@ def make_user(sub: str) -> dict:
 
 @pytest.fixture(autouse=True)
 def fresh_db(tmp_path, monkeypatch):
-    """Every test starts with an empty database of its own."""
+    """Every test starts with an empty database of its own, and with no plugin
+    keys: a developer's own .env mustn't change what the tests see."""
     monkeypatch.setattr(settings, "data_dir", str(tmp_path))
+    for key in ("google_client_id", "github_client_id", "notion_client_id", "telegram_bot_token",
+                "google_maps_key", "computer_manager_url"):
+        monkeypatch.setattr(settings, key, "")
 
 
 @pytest.fixture

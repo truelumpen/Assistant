@@ -180,10 +180,30 @@ def test_garbled_tool_call_is_retried_once(client, alice, fake_model):
 def test_garbled_output_twice_gives_a_clear_error(client, alice, fake_model):
     from app.llm import ModelOutputError
 
-    fake_model.rounds = [[ModelOutputError("bad")], [ModelOutputError("bad")]]
+    fake_model.rounds = [[ModelOutputError("bad")]] * agent.ATTEMPTS
     chat = client.post("/api/chats").json()
     events = read_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Hi"}))
     assert events[-1] == {"type": "error", "message": "The model got muddled. Please try again."}
+
+
+def test_a_garbled_call_after_some_words_is_retried_and_the_model_told(client, alice, fake_model):
+    from app.llm import ModelOutputError
+
+    fake_model.rounds = [
+        ["I'll buy it.", ModelOutputError("bad")],
+        [{"name": "remember", "arguments": {"fact": "Bought a cardigan"}}],
+        ["Bought."],
+    ]
+    chat = client.post("/api/chats").json()
+    events = read_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "buy it"}))
+
+    # The words already shown stay, the call happens on the retry, and the model
+    # was told its first call didn't run.
+    assert "".join(e["text"] for e in events if e["type"] == "token") == "I'll buy it.\n\nBought."
+    assert {"type": "tool_end", "status": "done"} in events
+    retry = fake_model.seen[1]
+    assert retry[-2] == {"role": "assistant", "content": "I'll buy it."}
+    assert retry[-1]["role"] == "user" and "did not run" in retry[-1]["content"]
 
 
 def test_text_from_separate_rounds_gets_a_paragraph_break(client, alice, fake_model):
@@ -241,3 +261,55 @@ def test_a_map_card_is_kept_with_the_reply(client, alice, fake_model, monkeypatc
     saved = client.get(f"/api/chats/{chat['id']}/messages").json()[-1]
     assert saved["steps"][0]["card"] == card
     assert client.get("/api/me").json()["maps_key"] == "maps-key"
+
+
+def test_a_reply_with_tools_is_replayed_with_its_real_tool_calls(client, alice, fake_model):
+    fake_model.rounds = [
+        [{"name": "remember", "arguments": {"fact": "Likes tea"}}],
+        ["Noted."],
+        ["Hello again."],
+    ]
+    chat = client.post("/api/chats").json()
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "I like tea"})
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "hi"})
+
+    # Next turn, the model sees the call it made and its result, not only "Noted."
+    history = fake_model.seen[2]
+    assert history[-4] == {"role": "assistant", "content": "",
+                           "tool_calls": [{"name": "remember", "arguments": {"fact": "Likes tea"}}]}
+    assert history[-3] == {"role": "tool", "tool_name": "remember", "content": "Saved."}
+    assert history[-2] == {"role": "assistant", "content": "Noted.", "tool_calls": []}
+    assert history[-1]["content"] == "hi"
+
+
+def test_a_screenshot_the_user_asked_for_is_kept_with_the_chat(client, alice, fake_model, monkeypatch):
+    import base64
+
+    from app.tools.base import Seen
+
+    async def snap(user):
+        return Seen("Screenshot taken.", [base64.b64encode(b"jpeg-bytes").decode()], keep=True)
+
+    tool = Tool(name="snap", description="", parameters={}, run=snap, label=lambda a: "Taking a screenshot")
+    monkeypatch.setattr(agent, "tools_for", lambda user: {"snap": tool})
+    fake_model.rounds = [[{"name": "snap", "arguments": {}}], ["Here it is."]]
+    chat = client.post("/api/chats").json()
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "screenshot please"})
+
+    step = client.get(f"/api/chats/{chat['id']}/messages").json()[-1]["steps"][0]
+    assert client.get(f"/api/uploads/{step['image']}").content == b"jpeg-bytes"
+
+
+def test_heartbeat_fills_silence_and_passes_events_through():
+    from app.chat import with_heartbeat
+
+    async def slow():
+        yield "first"
+        await asyncio.sleep(0.05)
+        yield "second"
+
+    async def collect():
+        return [e async for e in with_heartbeat(slow(), every=0.02)]
+
+    got = asyncio.run(collect())
+    assert got[0] == "first" and got[-1] == "second" and None in got

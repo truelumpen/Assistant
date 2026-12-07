@@ -75,15 +75,22 @@ async def upload(file: UploadFile, user: dict = Depends(current_user)):
         if not text:
             raise HTTPException(status_code=422, detail=f"{name} has no readable text.")
 
+    upload_id = save_file(user["id"], name, kind, file.content_type or "application/octet-stream", data, text)
+    return {"id": upload_id, "name": name, "kind": kind}
+
+
+def save_file(user_id: int, name: str, kind: str, mime: str, data: bytes, text: str | None = None) -> str:
+    """Stores a file for this user and returns its id. Also used for screenshots
+    the assistant takes, so they stay with the chat."""
     upload_id = secrets.token_hex(16)
     upload_dir().mkdir(parents=True, exist_ok=True)
     (upload_dir() / upload_id).write_bytes(data)
     with get_db() as db:
         db.execute(
             "INSERT INTO uploads (id, user_id, name, kind, mime, text) VALUES (?, ?, ?, ?, ?, ?)",
-            (upload_id, user["id"], name, kind, file.content_type or "application/octet-stream", text),
+            (upload_id, user_id, name, kind, mime, text),
         )
-    return {"id": upload_id, "name": name, "kind": kind}
+    return upload_id
 
 
 @router.get("/uploads/{upload_id}")

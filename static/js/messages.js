@@ -44,6 +44,7 @@ export function addMessage(role, text = "", steps = [], attachments = []) {
   steps.forEach((step) => {
     const el = addStep(stepList, step.label, step.status);
     if (step.card) addCard(el, step.card);
+    if (step.image) showImage(el, `/api/uploads/${step.image}`);
   });
   scrollToBottom();
   return { msg, stepList, bubble };
@@ -103,14 +104,18 @@ function describeArgs(args) {
     .join("\n");
 }
 
-// What the assistant saw on the user's screen, under the step that took it.
-// Shown live only; screenshots aren't kept with the chat.
+// What the assistant saw, under the step that took it. Live, it arrives as
+// base64; screenshots kept with the chat load from their saved file.
 function addScreenshot(step, base64) {
-  const link = document.createElement("a");
-  link.className = "step-shot";
   // A blob URL, not a data: URL: browsers refuse to open data: URLs in a new tab.
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-  link.href = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+  showImage(step, URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" })));
+}
+
+function showImage(step, url) {
+  const link = document.createElement("a");
+  link.className = "step-shot";
+  link.href = url;
   link.target = "_blank";
   const img = document.createElement("img");
   img.src = link.href;

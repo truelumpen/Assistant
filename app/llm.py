@@ -60,6 +60,12 @@ class ModelOutputError(RuntimeError):
     The model is fine; asking again normally works."""
 
 
+# Qwen's suggested settings for answers without the reasoning pass. The model's
+# own defaults (temperature 1, presence penalty 1.5) made it stop and describe
+# actions instead of taking them in 4 of 20 test runs; these did so in none.
+SAMPLING = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "presence_penalty": 0}
+
+
 async def stream_chat(messages: list[dict], tools: list[dict]) -> AsyncIterator[tuple[str, object]]:
     """Yields ("text", str) as the reply is generated, and ("tool_call", dict) when
     the model asks to use a tool. Ollama sends each tool call whole, in one chunk."""
@@ -69,7 +75,7 @@ async def stream_chat(messages: list[dict], tools: list[dict]) -> AsyncIterator[
         "tools": tools,
         "stream": True,
         "think": False,  # skip the hidden reasoning pass: faster replies
-        "options": {"num_ctx": settings.num_ctx},
+        "options": {"num_ctx": settings.num_ctx, **SAMPLING},
     }
     # Generous read timeout: a cold model can take a while to load into VRAM.
     timeout = httpx.Timeout(10, read=300)

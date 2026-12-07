@@ -8,7 +8,7 @@ model calls, and the live view and take-over routes the chat page uses.
 import httpx
 
 from app.config import settings
-from app.tools.base import Tool
+from app.tools.base import Seen, Tool
 
 
 def _url(user_id: int, path: str) -> str:
@@ -39,6 +39,11 @@ async def browser_open(user: dict, url: str) -> str:
 
 async def browser_read(user: dict) -> str:
     return await _browser(user, "snapshot")
+
+
+async def browser_screenshot(user: dict) -> Seen:
+    result = await call(user, "GET", "browser/screenshot")
+    return Seen(f"Screenshot taken and shown to the user. {result['text']}", [result["image"]], keep=True)
 
 
 async def browser_click(user: dict, ref: int) -> str:
@@ -87,6 +92,17 @@ TOOLS = [
         parameters={"type": "object", "properties": {}},
         run=browser_read,
         label=lambda args: "Looking at the page",
+        shows_computer=True,
+    ),
+    Tool(
+        name="browser_screenshot",
+        description=(
+            "Take a screenshot of the browser. The user sees it in the chat, and so do you. "
+            "Use it when the user asks for a screenshot or visual proof, e.g. of a purchase."
+        ),
+        parameters={"type": "object", "properties": {}},
+        run=browser_screenshot,
+        label=lambda args: "Taking a screenshot",
         shows_computer=True,
     ),
     Tool(

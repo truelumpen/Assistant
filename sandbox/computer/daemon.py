@@ -201,6 +201,13 @@ async def snapshot():
     return {"ok": True, "text": await browser.snapshot()}
 
 
+@app.get("/browser/screenshot")
+async def screenshot():
+    """What the browser shows right now, as a JPEG: for the user, and for the model to look at."""
+    image = await browser.page.screenshot(type="jpeg", quality=75)
+    return {"ok": True, "text": f"URL: {browser.page.url}", "image": base64.b64encode(image).decode()}
+
+
 @app.post("/browser/click")
 async def click(body: Ref):
     return await act(lambda: click_ref(body.ref))

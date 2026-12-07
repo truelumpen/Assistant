@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS messages (
     role       TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
     content    TEXT NOT NULL,
     steps      TEXT,                   -- JSON list of tool steps shown above a reply
+    trace      TEXT,                   -- JSON: the reply's tool calls and short results, for the model
     attachments TEXT,                  -- JSON list of upload ids
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -83,6 +84,10 @@ def init_db() -> None:
     Path(settings.db_path).parent.mkdir(parents=True, exist_ok=True)
     with get_db() as db:
         db.executescript(SCHEMA)
+        # Columns added after the first release: CREATE TABLE IF NOT EXISTS skips existing tables.
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(messages)")}
+        if "trace" not in columns:
+            db.execute("ALTER TABLE messages ADD COLUMN trace TEXT")
 
 
 @contextmanager
