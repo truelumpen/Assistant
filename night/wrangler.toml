@@ -2,6 +2,7 @@
 # It passes every request through, and only steps in when the server is off.
 name = "night-page"
 main = "worker.js"
+account_id = "46c9e21b78b675a803ffffef29fdddef"  # not a secret: it only names the account
 compatibility_date = "2026-11-01"
 
 routes = [
