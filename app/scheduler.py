@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 
 from app import agent
 from app.auth import load_user
-from app.chat import SCHEDULED, record, remind_of_standing_instructions, save_reply, system_prompt
+from app.chat import SCHEDULED, default_prompt_exchange, record, save_reply, system_prompt
 from app.db import get_db
 from app.plugins import store, telegram
 from app.plugins.registry import PLUGINS, is_enabled, status
@@ -58,8 +58,12 @@ async def run_task(row: dict, now: datetime) -> int | None:
         message += f"\n(It was due {describe(due, user)}; the server was off, so it runs late.)"
     # The model also gets a nudge the chat doesn't show: small models otherwise chat on.
     nudge = "\nDo it now. If it's a reminder, reply with only the reminder, in one short sentence."
-    history = [{"role": "system", "content": system_prompt(user)}, {"role": "user", "content": message + nudge}]
-    remind_of_standing_instructions(user, history[-1])
+    history = [
+        {"role": "system", "content": system_prompt(user)},
+        *default_prompt_exchange(user),
+        {"role": "user", "content": message + nudge},
+    ]
+    turn_start = len(history)
     reply, steps = "", []
     try:
         async for event in agent.run_turn(user, history, unattended=True):
@@ -74,7 +78,7 @@ async def run_task(row: dict, now: datetime) -> int | None:
             (user["id"], f"⏰ {row['task']}"[:60]),
         ).fetchone()["id"]
         db.execute("INSERT INTO messages (chat_id, role, content) VALUES (?, 'user', ?)", (chat_id, message))
-    save_reply(chat_id, reply, steps, history[2:])
+    save_reply(chat_id, reply, steps, history[turn_start:])
     await tell_on_telegram(user, reply)
     return chat_id
 

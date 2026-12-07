@@ -175,6 +175,9 @@ def test_garbled_tool_call_is_retried_once(client, alice, fake_model):
     chat = client.post("/api/chats").json()
     events = read_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Hi"}))
     assert "".join(e["text"] for e in events if e["type"] == "token") == "Fine now"
+    # The retry tells the model what went wrong: the same prompt gives the same broken call.
+    assert fake_model.seen[1][-1] == {"role": "user", "content": agent.RETRY_NOTE}
+    assert fake_model.seen[1][-2]["content"] == "Hi"
 
 
 def test_garbled_output_twice_gives_a_clear_error(client, alice, fake_model):

@@ -123,8 +123,8 @@ def test_default_prompt_and_timezone_are_saved_and_used(client, alice, fake_mode
     chat = client.post("/api/chats").json()
     client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Hi"})
     assert "Europe/Berlin" in fake_model.seen[-1][0]["content"]
-    # Beside the latest message, for the model only: qwen ignored it in the system prompt.
-    assert "Always answer in Spanish." in fake_model.seen[-1][-1]["content"]
+    # The chat's opening exchange, for the model only (see chat.default_prompt_exchange).
+    assert "Always answer in Spanish." in fake_model.seen[-1][1]["content"]
     assert client.get(f"/api/chats/{chat['id']}/messages").json()[0]["content"] == "Hi"
 
 

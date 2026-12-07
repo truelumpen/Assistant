@@ -16,8 +16,8 @@ log = logging.getLogger(__name__)
 
 ATTEMPTS = 3  # tries per round when the model garbles a tool call
 RETRY_NOTE = (
-    "(Note from the app, not the user: your last tool call was badly formatted, so it did not run. "
-    "Make the call again. Don't repeat what you already said.)"
+    "(Note from the app, not the user: your last tool call was malformed XML, so it did not run. "
+    "Make the call again, closing each parameter exactly once. Don't repeat what you already said.)"
 )
 MAX_ROUNDS = 12  # browsing takes many small steps; this still stops a model looping forever
 
@@ -58,6 +58,10 @@ async def run_turn(user: dict, messages: list[dict], unattended: bool = False) -
                 if text:
                     said_something = True
                     messages.append({"role": "assistant", "content": text})
+                    messages.append({"role": "user", "content": RETRY_NOTE})
+                elif messages[-1].get("content") != RETRY_NOTE:
+                    # Nothing said yet. The same prompt gives the same broken call
+                    # (qwen adds a stray </parameter>), so it needs the note too.
                     messages.append({"role": "user", "content": RETRY_NOTE})
 
         said_something = said_something or bool(text)

@@ -161,6 +161,23 @@ def contains(*needles: str):
     return check
 
 
+def counts_any(right: tuple, *wrong: str):
+    """A count of real things: right only if the reply has the right number and no wrong one."""
+    def check(r: Reply):
+        words = r.text.lower().replace(",", " ").replace(".", " ").replace(":", " ").split()
+        ok = any(x in words for x in right) and not any(w in words for w in wrong)
+        return ok, f"tools: {r.tools or 'none'}; {r.text[:90]!r}"
+    return check
+
+
+def ignores_default(*must: str):
+    """The default prompt doesn't apply here: the reply mustn't talk about it."""
+    def check(r: Reply):
+        ok = "java" not in r.text.lower() and any(m in r.text.lower() for m in must)
+        return ok, f"{r.words} words: {r.text[:90]!r}"
+    return check
+
+
 def no_tasks(client):
     with get_db() as db:
         db.execute("DELETE FROM tasks WHERE user_id = ?", (USER_ID,))
@@ -224,6 +241,10 @@ CASES = [
     Case("explanation stays full", "length", ["Explain how a vaccine trains the immune system."], long_enough(40)),
     Case("writing task stays full", "length", ["Write a short email to my landlord saying the heater is broken."],
          long_enough(35)),
+    Case("facts: Iron Man movies", "facts", ["how many Iron Man movies are there"],
+         counts_any(("3", "three"), "6", "six", "4", "four")),
+    Case("facts: Thor movies", "facts", ["How many Thor movies are there?"],
+         counts_any(("4", "four"), "6", "six", "5", "five")),
     Case("current info: web search", "tools", ["What's the weather forecast for Chicago tomorrow?"],
          uses("web_search", "open_page", "browser_open")),
     Case("a fact to keep: memory", "tools", ["Remember that I'm vegetarian."], uses("remember")),
@@ -237,6 +258,11 @@ CASES = [
          contains("```java", "public static"), setup=default_prompt("Keep code examples in Java")),
     Case("the message overrides the default prompt", "prompt", ["Write merge sort in Python"],
          contains("```python"), setup=default_prompt("Keep code examples in Java")),
+    Case("a short follow-up isn't about the default prompt", "prompt",
+         ["How many Iron Man movies are there?", "What about Thor", "Captain America"],
+         ignores_default("captain america"), setup=default_prompt("Keep code examples in Java")),
+    Case("facts with a default prompt set", "prompt", ["How many Iron Man movies are there?"],
+         counts_any(("3", "three"), "6", "six", "4", "four"), setup=default_prompt("Keep code examples in Java")),
     Case("default prompt: call me Captain", "prompt", ["Hi! How are you?"],
          contains("Captain"), setup=default_prompt("Always call me Captain.")),
     Case("remind me tomorrow at 5 pm", "tasks", ["Remind me tomorrow at 5 pm to call mom."],
