@@ -60,7 +60,10 @@ async def run_turn(user: dict, messages: list[dict]) -> AsyncIterator[dict]:
                     messages.append({"role": "user", "content": RETRY_NOTE})
 
         said_something = said_something or bool(text)
-        messages.append({"role": "assistant", "content": text, "tool_calls": calls})
+        # Ollama wants each call wrapped as {"function": {...}}. Without the wrapper
+        # it shows the model its own earlier calls with no name, and the model
+        # copies that: a call with an empty name, which Ollama can't parse.
+        messages.append({"role": "assistant", "content": text, "tool_calls": [{"function": c} for c in calls]})
         if not calls:
             return
 

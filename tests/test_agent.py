@@ -276,7 +276,7 @@ def test_a_reply_with_tools_is_replayed_with_its_real_tool_calls(client, alice, 
     # Next turn, the model sees the call it made and its result, not only "Noted."
     history = fake_model.seen[2]
     assert history[-4] == {"role": "assistant", "content": "",
-                           "tool_calls": [{"name": "remember", "arguments": {"fact": "Likes tea"}}]}
+                           "tool_calls": [{"function": {"name": "remember", "arguments": {"fact": "Likes tea"}}}]}
     assert history[-3] == {"role": "tool", "tool_name": "remember", "content": "Saved."}
     assert history[-2] == {"role": "assistant", "content": "Noted.", "tool_calls": []}
     assert history[-1]["content"] == "hi"
@@ -313,3 +313,20 @@ def test_heartbeat_fills_silence_and_passes_events_through():
 
     got = asyncio.run(collect())
     assert got[0] == "first" and got[-1] == "second" and None in got
+
+
+def test_a_call_garbled_before_streaming_counts_as_garbled_not_as_ollama_down(monkeypatch):
+    from app import llm
+
+    def handler(request):
+        return httpx.Response(500, json={"error": "XML syntax error on line 3: unexpected end element </function>"})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(llm.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+
+    async def run():
+        async for _ in llm.stream_chat([{"role": "user", "content": "hi"}], []):
+            pass
+
+    with pytest.raises(llm.ModelOutputError):
+        asyncio.run(run())

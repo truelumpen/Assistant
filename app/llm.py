@@ -81,6 +81,12 @@ async def stream_chat(messages: list[dict], tools: list[dict]) -> AsyncIterator[
     timeout = httpx.Timeout(10, read=300)
     async with httpx.AsyncClient(timeout=timeout) as client:
         async with client.stream("POST", f"{settings.ollama_url}/api/chat", json=payload) as resp:
+            if resp.status_code == 500:
+                # A tool call garbled in its first tokens comes as an error response,
+                # before any streaming starts. Same problem as below, so same handling.
+                error = (await resp.aread()).decode(errors="replace")
+                if "XML syntax error" in error or "tool call" in error:
+                    raise ModelOutputError(error)
             resp.raise_for_status()
             # Ollama streams one JSON object per line.
             async for line in resp.aiter_lines():
