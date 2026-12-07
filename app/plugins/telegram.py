@@ -34,18 +34,28 @@ def link_url(user_id: int) -> str:
     return f"https://t.me/{settings.telegram_bot_username}?start={code}"
 
 
+class TelegramError(RuntimeError):
+    """Telegram's answer, without the request URL: that URL holds the bot token,
+    and httpx's own errors quote it (and tool errors reach the model and the user)."""
+
+
 async def send(chat_id: int, text: str) -> None:
     async with httpx.AsyncClient(timeout=15) as client:
-        resp = await client.post(api_url("sendMessage"), json={"chat_id": chat_id, "text": text})
-    resp.raise_for_status()
+        try:
+            resp = await client.post(api_url("sendMessage"), json={"chat_id": chat_id, "text": text[:4096]})
+        except httpx.HTTPError as exc:
+            raise TelegramError(f"Telegram is unreachable ({type(exc).__name__})") from None
+    if resp.is_error:
+        reason = resp.json().get("description", "") if "json" in resp.headers.get("content-type", "") else ""
+        raise TelegramError(f"Telegram refused the message ({resp.status_code} {reason})".strip())
 
 
 async def handle_update(update: dict) -> None:
     message = update.get("message") or {}
     text = message.get("text", "")
-    if not text.startswith("/start "):
+    if not text.startswith("/start ") or not text[7:].strip():
         return
-    code = text.split(maxsplit=1)[1].strip()
+    code = text[7:].strip()
     user_id, expires = _codes.pop(code, (None, 0))
     chat_id = message["chat"]["id"]
     if user_id is None or expires < time.time():
@@ -67,8 +77,9 @@ async def poll_forever() -> None:
                     await handle_update(update)
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                log.exception("Telegram polling failed; retrying")
+            except Exception as exc:
+                # Not log.exception: httpx errors quote the URL, which holds the bot token.
+                log.warning("Telegram polling failed (%s); retrying", type(exc).__name__)
                 await asyncio.sleep(5)
 
 

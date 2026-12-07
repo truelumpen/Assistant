@@ -33,6 +33,8 @@ class Tool:
     # Risky tools act on the world (send, delete, run). In "ask first" mode the
     # user must approve each call before it runs.
     risky: bool = False
+    # Ask even with full access: tools from third-party servers (MCP connectors).
+    always_ask: bool = False
     # Tools that act in the user's cloud computer browser: the chat opens the live view.
     shows_computer: bool = False
     # An optional check that runs before approval: before(user, args). If it

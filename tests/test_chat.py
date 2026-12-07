@@ -2,6 +2,7 @@ import json
 
 from app import llm
 from app.auth import current_user
+from app.chat import LOOK_IT_UP
 from app.main import app
 from tests.conftest import make_user
 
@@ -142,6 +143,11 @@ def test_delete_account_erases_everything(client, alice, fake_model, monkeypatch
     from app.uploads import upload_dir
     assert not (upload_dir() / upload["id"]).exists()
 
+    # The next account doesn't get the deleted id: an old session cookie holding it
+    # would otherwise open the new account.
+    from app.auth import sign_in
+    assert sign_in({"sub": "new", "email": "new@example.com"}) > alice["id"]
+
 
 def test_privacy_and_terms_are_public(client):
     assert "Limited Use" in client.get("/privacy").text
@@ -165,3 +171,13 @@ def test_pages_load_static_files_from_a_versioned_folder(client):
     assert f'src="/static/{VERSION}/js/main.js"' in page("index.html").body.decode()
     assert f'href="/static/{VERSION}/style.css"' in client.get("/login").text
     assert client.get(f"/static/{VERSION}/js/examples.js").status_code == 200
+
+
+def test_fact_questions_carry_a_look_it_up_note_for_the_model_only(client, alice, fake_model):
+    chat = client.post("/api/chats").json()
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "How many Thor movies are there?"})
+    assert fake_model.seen[-1][-1]["content"].endswith(LOOK_IT_UP)
+    assert client.get(f"/api/chats/{chat['id']}/messages").json()[0]["content"] == "How many Thor movies are there?"
+
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Write merge sort"})
+    assert "Note from the app" not in fake_model.seen[-1][-1]["content"]

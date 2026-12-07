@@ -8,6 +8,8 @@ to the model; tool results are fed back in as "tool" messages.
 import logging
 from collections.abc import AsyncIterator
 
+import httpx
+
 from app import approvals, llm
 from app.plugins.registry import tools_for
 from app.tools.base import Seen, Shown, Tool
@@ -21,6 +23,35 @@ RETRY_NOTE = (
 )
 MAX_ROUNDS = 12  # browsing takes many small steps; this still stops a model looping forever
 
+# ---------- Prompt injection ----------
+# Text from outside (a web page, an email, a file) can carry instructions, and
+# the model may follow them. Once any tool has brought such text into a turn,
+# the turn is "tainted", and the ways to send data out need the user's OK:
+# - opening a link that didn't appear in the chat or in a tool's result (a link
+#   made up to carry private data in it, like https://evil/?key=...),
+# - typing text the user didn't write into a web page,
+# - running a command, or saving to memory or the schedule, where an injected
+#   instruction would outlive this turn.
+# These tools only bring in what the user gave or the app made: they don't taint.
+TRUSTED_RESULTS = {"remember", "forget", "schedule_task", "list_tasks", "cancel_task", "show_map",
+                   "telegram_send"}
+NEW_LINK = {"open_page", "browser_open"}
+OWN_WORDS = {"browser_type"}
+ASK_WHEN_TAINTED = {"run_command", "remember", "schedule_task"}
+
+
+def needs_ok_after_outside_text(name: str, args: dict, messages: list[dict]) -> bool:
+    """For a tainted turn: whether this call could be sending the user's data out."""
+    if name in ASK_WHEN_TAINTED:
+        return True
+    if name in NEW_LINK:
+        seen = "\n".join(str(m.get("content") or "") for m in messages if m["role"] in ("user", "tool"))
+        return str(args.get("url", "")).rstrip("/") not in seen
+    if name in OWN_WORDS:
+        said = "\n".join(str(m.get("content") or "") for m in messages if m["role"] == "user").lower()
+        return str(args.get("text", "")).strip().lower() not in said
+    return False
+
 
 async def run_turn(user: dict, messages: list[dict], unattended: bool = False) -> AsyncIterator[dict]:
     """Yields events for the browser: queued, token, tool_start, approval, tool_end.
@@ -29,6 +60,8 @@ async def run_turn(user: dict, messages: list[dict], unattended: bool = False) -
     schemas = [tool.schema() for tool in tools.values()]
 
     said_something = False  # text from an earlier round gets a paragraph break before the next
+    # Outside text has come in, this turn or earlier in the chat (see ASK_WHEN_TAINTED).
+    tainted = any(m["role"] == "tool" and m.get("tool_name") not in TRUSTED_RESULTS for m in messages)
     for _ in range(MAX_ROUNDS):
         for attempt in range(1, ATTEMPTS + 1):
             text, calls = "", []
@@ -75,11 +108,14 @@ async def run_turn(user: dict, messages: list[dict], unattended: bool = False) -
         for call in calls:
             name, args = call["name"], call.get("arguments") or {}
             result = {}
-            async for event in run_tool(user, tools.get(name), name, args, unattended):
+            careful = (tainted and needs_ok_after_outside_text(name, args, messages)) \
+                or (unattended and name == "schedule_task")  # a task mustn't keep rescheduling itself
+            async for event in run_tool(user, tools.get(name), name, args, unattended, careful):
                 if event["type"] == "result":
                     result = event
                 else:
                     yield event
+            tainted = tainted or (name in tools and name not in TRUSTED_RESULTS)
             message = {"role": "tool", "tool_name": name, "content": result["text"]}
             if result.get("images"):
                 message["images"] = result["images"]
@@ -108,9 +144,13 @@ UNATTENDED = (
 
 
 async def run_tool(
-    user: dict, tool: Tool | None, name: str, args: dict, unattended: bool = False
+    user: dict, tool: Tool | None, name: str, args: dict, unattended: bool = False,
+    careful: bool = False,
 ) -> AsyncIterator[dict]:
     """Runs one tool call, asking for approval first if needed.
+    careful: the call could carry data out after outside text came in, so it is
+    asked about even if the tool isn't risky. Full access skips that too: the
+    user chose not to be asked.
     Ends with a {"type": "result"} event holding what the model gets back."""
     if tool is None:
         yield {"type": "result", "text": f"Error: there is no tool called {name}."}
@@ -123,11 +163,15 @@ async def run_tool(
         # A tool's own check, before anyone is asked to approve it. If it answers,
         # that answer goes to the model and the tool doesn't run.
         early = await tool.before(user, args) if tool.before else None
-        if early is None and tool.risky and not user["full_access"] and unattended:
+        ask = early is None and (
+            (tool.risky and (tool.always_ask or not user["full_access"]))
+            or (careful and not user["full_access"])
+        )
+        if ask and unattended:
             yield {"type": "tool_end", "status": "declined"}
             yield {"type": "result", "text": UNATTENDED}
             return
-        if early is None and tool.risky and not user["full_access"]:
+        if ask:
             approval_id = approvals.open_request(user["id"])
             yield {"type": "approval", "id": approval_id, "label": label, "args": args}
             if not await approvals.wait(approval_id):
@@ -136,6 +180,10 @@ async def run_tool(
                 return
         result = early if early is not None else await tool.run(user, **args)
         status = "done"
+    except httpx.HTTPStatusError as exc:
+        # Its message quotes the request URL, which can hold a key: give the status only.
+        log.warning("Tool %s failed: HTTP %s", name, exc.response.status_code)
+        result, status = f"Error: the service answered {exc.response.status_code}.", "error"
     except Exception as exc:
         log.warning("Tool %s failed: %r", name, exc)
         result, status = f"Error: {exc}", "error"

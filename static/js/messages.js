@@ -11,6 +11,20 @@ export function renderMarkdown(text) {
 
 // Links in replies open in a new tab, so the chat stays put.
 DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+  // An image from another site loads the moment the reply shows, with no click:
+  // a prompt-injected reply could put private data in its address. Show a link instead.
+  if (node.tagName === "IMG") {
+    const src = node.getAttribute("src") || "";
+    if (!src.startsWith("/") || src.startsWith("//")) {
+      const link = document.createElement("a");
+      link.href = src;
+      link.textContent = node.getAttribute("alt") || "image";
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      node.replaceWith(link);
+      return;
+    }
+  }
   if (node.tagName === "A") {
     node.setAttribute("target", "_blank");
     node.setAttribute("rel", "noopener noreferrer");

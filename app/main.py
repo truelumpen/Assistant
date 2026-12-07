@@ -25,9 +25,15 @@ VERSION = hashlib.sha256(
 ).hexdigest()[:10]
 
 
+CSP = ("img-src 'self' data: blob: https://*.googleusercontent.com; "
+       "frame-src https://www.google.com; object-src 'none'; base-uri 'none'")
+
+
 def page(name: str) -> HTMLResponse:
     html = (STATIC / name).read_text().replace('"/static/', f'"/static/{VERSION}/')
-    return HTMLResponse(html)
+    # Images only from here or Google profile pictures, so a reply can't load an
+    # address with private data in it (see messages.js); frames only Google Maps.
+    return HTMLResponse(html, headers={"Content-Security-Policy": CSP})
 
 
 @asynccontextmanager

@@ -156,6 +156,10 @@ async def computer_view(request: Request, user: dict = Depends(computer_user)):
 @router.post("/api/computer/input")
 async def computer_input(request: Request, user: dict = Depends(computer_user)):
     """The user taking over: a click, scroll or key press in the live view."""
+    # JSON only: a plain form post from another site (a "simple" request, sent
+    # with the cookie) must not click and type in the user's cloud browser.
+    if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
+        raise HTTPException(status_code=415, detail="Send JSON")
     return await computer.call(user, "POST", "input", await request.json())
 
 

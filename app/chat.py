@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import logging
+import re
 from zoneinfo import available_timezones
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -85,6 +86,29 @@ def system_prompt(user: dict) -> str:
     return prompt
 
 
+# Questions about specific facts: qwen answers them from memory, confidently and
+# wrongly ("nine Iron Man movies"), about half the time even when the system
+# prompt says to search. A note on the message itself makes it search.
+FACT_QUESTION = re.compile(
+    r"^\W*(how (many|much|old|long|tall|big|far)|when (is|was|did|does|will)|who (is|was|won|"
+    r"directed|wrote|made|played|invented|founded)|what (year|date|time|day)|in what year|"
+    r"what (is|was|are|were) the (price|cost|population|release|score|capital))\b",
+    re.IGNORECASE,
+)
+LOOK_IT_UP = "\n\n(Note from the app, not the user: look this up with web_search before answering.)"
+
+
+REPLIES_AT_ONCE = 2  # per user
+replying: dict[int, int] = {}  # user id -> replies streaming now
+
+
+def look_it_up(message: dict) -> None:
+    """Adds the note to the model's copy of a fact question; the saved message stays as typed."""
+    if message["role"] == "user" and isinstance(message.get("content"), str) \
+            and FACT_QUESTION.match(message["content"]):
+        message["content"] += LOOK_IT_UP
+
+
 def owned_chat(db, chat_id: int, user: dict):
     """The chat if it belongs to this user. Anyone else's chat looks the same as a missing one."""
     chat = db.execute(
@@ -116,6 +140,7 @@ async def delete_account(request: Request, user: dict = Depends(current_user)):
     with get_db() as db:
         files = db.execute("SELECT id FROM uploads WHERE user_id = ?", (user["id"],)).fetchall()
         db.execute("DELETE FROM users WHERE id = ?", (user["id"],))
+        db.execute("INSERT OR IGNORE INTO retired_users (id) VALUES (?)", (user["id"],))
     for f in files:
         (upload_dir() / f["id"]).unlink(missing_ok=True)
     request.session.clear()
@@ -203,7 +228,12 @@ def delete_chat(chat_id: int, user: dict = Depends(current_user)):
         owned_chat(db, chat_id, user)
         rows = db.execute("SELECT attachments, steps FROM messages WHERE chat_id = ?", (chat_id,)).fetchall()
         db.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
-    delete_files(user["id"], files_in(rows))
+        # An upload can be attached in more than one chat: keep those still in use.
+        still_used = files_in(db.execute(
+            "SELECT attachments, steps FROM messages JOIN chats ON chats.id = messages.chat_id "
+            "WHERE chats.user_id = ? AND (attachments IS NOT NULL OR steps IS NOT NULL)", (user["id"],),
+        ).fetchall())
+    delete_files(user["id"], files_in(rows) - still_used)
     return {"ok": True}
 
 
@@ -328,6 +358,9 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
     # Refuse before saving anything, so a busy GPU leaves no half-finished turn behind.
     if llm.gate.is_full():
         raise HTTPException(status_code=503, detail="High usage right now. Try again in a minute.")
+    # One person with many tabs mustn't take every GPU slot from everyone else.
+    if replying.get(user["id"], 0) >= REPLIES_AT_ONCE:
+        raise HTTPException(status_code=429, detail="Wait for your other replies to finish.")
 
     files = get_uploads(user["id"], body.attachments)
     if len(files) != len(body.attachments):
@@ -360,10 +393,13 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
     history = [{"role": "system", "content": system_prompt(user)}, *default_prompt_exchange(user)]
     for row in reversed(recent):  # oldest first; recent[0] is the message just sent
         history.extend(to_model_messages(user, row, latest=row is recent[0]))
+    look_it_up(history[-1])
     turn_start = len(history)
 
     async def events():
         reply, steps = "", []
+        # Counted here, not before: a stream that never starts must not hold a place.
+        replying[user["id"]] = replying.get(user["id"], 0) + 1
         try:
             async for event in with_heartbeat(agent.run_turn(user, history)):
                 if event is None:
@@ -381,6 +417,7 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
         finally:
             # Runs even if the user closes the tab mid-reply: keep what was generated.
             save_reply(chat_id, reply, steps, history[turn_start:])
+            replying[user["id"]] -= 1
 
     return StreamingResponse(events(), media_type="text/event-stream")
 

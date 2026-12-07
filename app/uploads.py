@@ -20,6 +20,8 @@ from app.db import get_db
 router = APIRouter(prefix="/api")
 
 MAX_BYTES = 10 * 1024 * 1024
+MAX_PDF_PAGES = 300
+MAX_UNPACKED = 100 * 1024 * 1024
 DOC_CHARS = 12_000  # about 3,000 tokens: a long document still leaves room to talk
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 TEXT_SUFFIXES = {
@@ -38,10 +40,21 @@ def extract_text(name: str, data: bytes) -> str | None:
     if suffix == ".pdf":
         from pypdf import PdfReader
 
-        text = "\n\n".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(data)).pages)
+        # Page by page, stopping once there's enough: a small file can hold
+        # thousands of pages, and reading them all would tie up the server.
+        text = ""
+        for page in PdfReader(io.BytesIO(data)).pages[:MAX_PDF_PAGES]:
+            text += (page.extract_text() or "") + "\n\n"
+            if len(text) > DOC_CHARS:
+                break
     elif suffix == ".docx":
+        import zipfile
+
         from docx import Document
 
+        # A .docx is a zip: a 10 MB one can unpack to gigabytes and fill the memory.
+        if sum(i.file_size for i in zipfile.ZipFile(io.BytesIO(data)).infolist()) > MAX_UNPACKED:
+            raise ValueError("unpacks too large")
         text = "\n".join(p.text for p in Document(io.BytesIO(data)).paragraphs)
     elif suffix in TEXT_SUFFIXES:
         text = data.decode("utf-8", errors="replace")

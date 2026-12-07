@@ -8,6 +8,7 @@ from app.db import get_db
 from app.tools.base import Tool
 
 MAX_FACTS = 100
+MAX_FACT_CHARS = 300
 
 
 def recall(user_id: int) -> list[dict]:
@@ -20,6 +21,8 @@ def recall(user_id: int) -> list[dict]:
 
 async def remember(user: dict, fact: str) -> str:
     fact = fact.strip()
+    if len(fact) > MAX_FACT_CHARS:  # every fact goes into every system prompt
+        return f"Not saved: keep a fact under {MAX_FACT_CHARS} characters."
     with get_db() as db:
         count = db.execute(
             "SELECT COUNT(*) FROM memories WHERE user_id = ?", (user["id"],)

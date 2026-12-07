@@ -123,4 +123,5 @@ def _as_tool(connector: str, url: str, token: str | None, spec: dict) -> Tool:
         run=run,
         label=lambda args: f"Using {connector}: {spec['name']}",
         risky=True,
+        always_ask=True,  # a third-party server's tool: asked whatever the Settings say
     )

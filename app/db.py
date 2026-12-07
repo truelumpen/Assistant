@@ -8,6 +8,10 @@ from pathlib import Path
 from app.config import settings
 
 SCHEMA = """
+-- Ids of deleted accounts, never handed out again: sessions are signed cookies
+-- holding only the id, so a reused id would let an old login open the new account.
+CREATE TABLE IF NOT EXISTS retired_users (id INTEGER PRIMARY KEY);
+
 CREATE TABLE IF NOT EXISTS users (
     id         INTEGER PRIMARY KEY,
     google_sub TEXT UNIQUE NOT NULL,   -- Google's permanent id for the account

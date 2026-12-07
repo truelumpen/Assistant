@@ -324,13 +324,15 @@ def report(cases: list[Case]) -> str:
         f"Model `{settings.model}`. **{passed}/{len(runs)} runs passed.** "
         f"Garbled tool calls retried: {retries}.",
         "",
-        "| Group | Case | Passed | Avg time | Last run |",
+        "| Group | Case | Passed | Avg time | A failing run, else the last |",
         "|---|---|---|---|---|",
     ]
     for c in cases:
         ok = sum(1 for p, _, _ in c.results if p)
         avg = sum(s for _, s, _ in c.results) / len(c.results)
-        note = c.results[-1][2].replace("|", "/").replace("\n", " ")
+        # A failing run says more than a passing one.
+        shown = next((r for r in reversed(c.results) if not r[0]), c.results[-1])
+        note = shown[2].replace("|", "/").replace("\n", " ")
         lines.append(f"| {c.group} | {c.name} | {ok}/{len(c.results)} | {avg:.0f}s | {note} |")
     return "\n".join(lines) + "\n"
 

@@ -35,19 +35,23 @@ async def callback(request: Request):
     except OAuthError:
         return RedirectResponse("/login?error=1")
 
-    info = token["userinfo"]
+    request.session["user_id"] = sign_in(token["userinfo"])
+    return RedirectResponse("/")
+
+
+def sign_in(info: dict) -> int:
+    """The user's id: a new account on first login; name and picture refreshed on every later one."""
     with get_db() as db:
-        # Insert on first login; refresh name/picture on every later one.
-        user_id = db.execute(
-            """INSERT INTO users (google_sub, email, name, picture) VALUES (?, ?, ?, ?)
+        return db.execute(
+            """INSERT INTO users (id, google_sub, email, name, picture) VALUES (
+                   (SELECT MAX(n) + 1 FROM (SELECT COALESCE(MAX(id), 0) AS n FROM users
+                                           UNION ALL SELECT COALESCE(MAX(id), 0) FROM retired_users)),
+                   ?, ?, ?, ?)
                ON CONFLICT (google_sub) DO UPDATE
                SET email = excluded.email, name = excluded.name, picture = excluded.picture
                RETURNING id""",
             (info["sub"], info["email"], info.get("name", info["email"]), info.get("picture")),
         ).fetchone()["id"]
-
-    request.session["user_id"] = user_id
-    return RedirectResponse("/")
 
 
 @router.post("/auth/logout")

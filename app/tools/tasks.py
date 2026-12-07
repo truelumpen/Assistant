@@ -89,7 +89,9 @@ def resolve(user: dict, day: str, time: str, in_minutes: int | None, repeat: str
     if in_minutes:
         return now + timedelta(minutes=int(in_minutes))
     if "T" in time or len(time) > 8:  # a full date and time
-        return datetime.fromisoformat(time.strip().replace(" ", "T")).replace(tzinfo=zone(user))
+        moment = datetime.fromisoformat(time.strip().replace(" ", "T").replace("Z", "+00:00"))
+        # An offset the model gave counts; without one it's the user's own clock.
+        return moment.astimezone(zone(user)) if moment.tzinfo else moment.replace(tzinfo=zone(user))
     hour, minute = parse_clock(time)
     day = (day or "today").strip().lower()
     today = now.date()

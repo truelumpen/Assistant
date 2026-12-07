@@ -31,17 +31,37 @@ async def web_search(user: dict, query: str) -> str:
     )
 
 
-async def is_public(host: str) -> bool:
-    """True only if every address the host resolves to is on the public internet.
+async def public_address(host: str) -> str | None:
+    """An address to connect to, only if every address the host resolves to is
+    on the public internet; otherwise None.
 
     Without this check anyone with an account could make the server fetch
-    localhost or the home network: Ollama, the router, other services.
+    localhost or the home network: Ollama, the router, other services. The
+    caller connects to this very address: resolving the name again could give a
+    private one (DNS rebinding).
     """
     try:
         infos = await asyncio.get_running_loop().getaddrinfo(host, None)
     except OSError:
-        return False
-    return all(ipaddress.ip_address(info[4][0]).is_global for info in infos)
+        return None
+    addresses = [ipaddress.ip_address(info[4][0]) for info in infos]
+    if not addresses or not all(a.is_global for a in addresses):
+        return None
+    return str(addresses[0])
+
+
+async def is_public(host: str) -> bool:
+    return await public_address(host) is not None
+
+
+def pinned(url: str, address: str) -> tuple[str, dict, dict]:
+    """The request for url, sent to the checked address: (url, headers, extensions).
+    The Host header and the TLS name stay the site's, so https still checks its certificate."""
+    parts = urlsplit(url)
+    ip = f"[{address}]" if ":" in address else address
+    netloc = f"{ip}:{parts.port}" if parts.port else ip
+    return parts._replace(netloc=netloc).geturl(), {"Host": parts.netloc.rpartition("@")[2]}, \
+        {"sni_hostname": parts.hostname}
 
 
 async def open_page(user: dict, url: str) -> str:
@@ -51,10 +71,12 @@ async def open_page(user: dict, url: str) -> str:
             parts = urlsplit(url)
             if parts.scheme not in ("http", "https") or not parts.hostname:
                 return "Error: only http(s) links can be opened."
-            if not await is_public(parts.hostname):
+            address = await public_address(parts.hostname)
+            if address is None:
                 return "Error: that address is not on the public internet."
 
-            async with client.stream("GET", url) as resp:
+            target, host, extensions = pinned(url, address)
+            async with client.stream("GET", target, headers=host, extensions=extensions) as resp:
                 if resp.is_redirect:
                     url = urljoin(url, resp.headers["location"])
                     continue
