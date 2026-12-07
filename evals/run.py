@@ -121,9 +121,12 @@ def uses(tool: str, *also_ok: str):
     return check
 
 
-def points_to_plugin(name: str):
+def points_to_plugin(name: str, *its_tools: str):
+    """Right: reach for the plugin's own tool (which answers "off"), nothing else,
+    then one short sentence naming the plugin and where to switch it on."""
     def check(r: Reply):
-        ok = not r.tools and name.lower() in r.text.lower() and "plugin" in r.text.lower() and r.words <= 30
+        only_its_own = all(t in its_tools for t in r.tools)
+        ok = only_its_own and name.lower() in r.text.lower() and "plugin" in r.text.lower() and r.words <= 30
         return ok, f"tools: {r.tools or 'none'}; {r.words} words: {r.text[:80]}"
     return check
 
@@ -153,9 +156,9 @@ CASES = [
     Case("directions: map", "tools", ["Show me how to walk from Union Station to Navy Pier in Chicago."],
          uses("show_map")),
     Case("switched off: My computer", "plugins", ["What's in the Downloads folder on my computer?"],
-         points_to_plugin("My computer")),
+         points_to_plugin("My computer", "device_list_files", "device_run", "device_read_file")),
     Case("switched off: Web search", "plugins", ["Search the web for today's top tech news."],
-         points_to_plugin("Web search"), setup=switch("web", False)),
+         points_to_plugin("Web search", "web_search", "open_page"), setup=switch("web", False)),
     Case("buy on Buysen with the cloud computer", "computer",
          # A new Buysen account each run, so an earlier run's purchase can't count.
          lambda: [f"Go to {BUYSEN}/ with the cloud computer, log in as eval-{secrets.token_hex(3)}, "
