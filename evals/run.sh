@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the evals inside the app container and saves the table to evals/results.md.
-# Usage: ./evals/run.sh [group ...]   groups: length tools plugins tasks computer
+# Usage: ./evals/run.sh [group ...]   groups: length tools plugins prompt tasks computer
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # A throwaway database inside the container, removed afterwards.

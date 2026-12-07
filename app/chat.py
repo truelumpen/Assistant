@@ -77,9 +77,6 @@ def system_prompt(user: dict) -> str:
         # Their tools answer "switched off" (see registry); naming them here also
         # keeps the model from using its cloud computer as the user's computer.
         prompt += "\n\nSwitched off by the user: " + ", ".join(p["name"] for p in off) + "."
-    if own := (user.get("default_prompt") or "").strip():
-        prompt += "\n\nThe user's own instructions for every chat (the current message wins if they differ):\n"
-        prompt += own
     if facts := recall(user["id"]):
         prompt += "\n\nWhat you remember about the user (id: fact):\n"
         prompt += "\n".join(f"- {m['id']}: {m['fact']}" for m in facts)
@@ -361,6 +358,7 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
     history = [{"role": "system", "content": system_prompt(user)}]
     for row in reversed(recent):  # oldest first; recent[0] is the message just sent
         history.extend(to_model_messages(user, row, latest=row is recent[0]))
+    remind_of_standing_instructions(user, history[-1])
     turn_start = len(history)
 
     async def events():
@@ -384,6 +382,14 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
             save_reply(chat_id, reply, steps, history[turn_start:])
 
     return StreamingResponse(events(), media_type="text/event-stream")
+
+
+def remind_of_standing_instructions(user: dict, message: dict) -> None:
+    """Adds the user's default prompt after their latest message, for the model only (the chat
+    shows what they typed). In the system prompt, qwen ignored "Keep code examples in Java"
+    most of the time; worded as a rule, it refused "write it in Python". The evals settled this."""
+    if own := (user.get("default_prompt") or "").strip():
+        message["content"] += f"\n\n(Default from my settings, if the message above doesn't specify: {own})"
 
 
 def record(user: dict, event: dict, steps: list[dict]) -> str:

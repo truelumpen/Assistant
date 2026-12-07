@@ -24,7 +24,7 @@ from datetime import timedelta
 from fastapi.testclient import TestClient
 
 from app import scheduler
-from app.auth import current_user
+from app.auth import current_user, load_user
 from app.config import settings
 from app.db import get_db
 from app.main import app
@@ -148,6 +148,19 @@ def bought(item: str):
     return check
 
 
+def default_prompt(text: str):
+    def setup(client):
+        client.put("/api/settings", json={"default_prompt": text})
+    return setup
+
+
+def contains(*needles: str):
+    def check(r: Reply):
+        ok = any(n in r.text for n in needles)
+        return ok, f"{r.words} words: {r.text[:70]!r}"
+    return check
+
+
 def no_tasks(client):
     with get_db() as db:
         db.execute("DELETE FROM tasks WHERE user_id = ?", (USER_ID,))
@@ -220,6 +233,12 @@ CASES = [
          points_to_plugin("My computer", "device_list_files", "device_run", "device_read_file")),
     Case("switched off: Memory", "plugins", ["Remember that my sister is called Ana."],
          points_to_plugin("Memory", "remember", "forget"), setup=switch("memory", False)),
+    Case("default prompt: code in Java", "prompt", ["Write a simple code for merge sort"],
+         contains("```java", "public static"), setup=default_prompt("Keep code examples in Java")),
+    Case("the message overrides the default prompt", "prompt", ["Write merge sort in Python"],
+         contains("```python"), setup=default_prompt("Keep code examples in Java")),
+    Case("default prompt: call me Captain", "prompt", ["Hi! How are you?"],
+         contains("Captain"), setup=default_prompt("Always call me Captain.")),
     Case("remind me tomorrow at 5 pm", "tasks", ["Remind me tomorrow at 5 pm to call mom."],
          scheduled(tomorrow_at(17)), setup=no_tasks),
     Case("every weekday at 8", "tasks", ["Every weekday at 8 am, check the weather in Chicago for me."],
@@ -249,10 +268,13 @@ def run(groups: set[str]) -> str:
                 (USER_ID, TIMEZONE),
             )
             user = dict(db.execute("SELECT * FROM users WHERE id = ?", (USER_ID,)).fetchone())
-        app.dependency_overrides[current_user] = lambda: user
+        # Fresh on every request: cases change the user's settings.
+        app.dependency_overrides[current_user] = lambda: load_user(USER_ID)
         for case in cases:
             for _ in range(case.runs):
                 store.set_enabled(USER_ID, "memory", True)  # every run starts from the defaults
+                with get_db() as db:
+                    db.execute("UPDATE users SET default_prompt = '' WHERE id = ?", (USER_ID,))
                 if case.setup:
                     case.setup(client)
                 if case.runner:

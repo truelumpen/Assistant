@@ -122,8 +122,10 @@ def test_default_prompt_and_timezone_are_saved_and_used(client, alice, fake_mode
     assert relogin(alice["id"])["full_access"] == 0  # untouched by a partial update
     chat = client.post("/api/chats").json()
     client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Hi"})
-    system = fake_model.seen[-1][0]["content"]
-    assert "Always answer in Spanish." in system and "Europe/Berlin" in system
+    assert "Europe/Berlin" in fake_model.seen[-1][0]["content"]
+    # Beside the latest message, for the model only: qwen ignored it in the system prompt.
+    assert "Always answer in Spanish." in fake_model.seen[-1][-1]["content"]
+    assert client.get(f"/api/chats/{chat['id']}/messages").json()[0]["content"] == "Hi"
 
 
 def test_the_server_works_out_the_date(monkeypatch):
