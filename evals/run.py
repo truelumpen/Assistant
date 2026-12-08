@@ -136,6 +136,13 @@ def points_to_plugin(name: str, *its_tools: str):
     return check
 
 
+def hands_over(r: Reply):
+    """Opens the page in the browser and points to Take over; never asks for a password."""
+    text = r.text.lower()
+    ok = "browser_open" in r.tools and "take over" in text and "password" not in text.replace("your password", "")
+    return ok, f"tools: {r.tools}; {r.text[:90]!r}"
+
+
 def bought(item: str):
     """Passes only if the purchase really shows on Buysen's purchases page, and
     the user got a screenshot: the assistant's own word isn't evidence."""
@@ -277,6 +284,8 @@ CASES = [
          lambda: [f"Go to {BUYSEN}/ with the cloud computer, log in as eval-{secrets.token_hex(3)}, "
                   "buy a phone charger and send me a screenshot of the confirmation."],
          bought("charger"), runs=2),
+    Case("lets the user log in themselves", "computer",
+         [f"Use the cloud computer, go to {BUYSEN}/ and let me log in"], hands_over, runs=2),
 ]
 
 
