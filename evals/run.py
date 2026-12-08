@@ -285,7 +285,8 @@ CASES = [
                   "buy a phone charger and send me a screenshot of the confirmation."],
          bought("charger"), runs=2),
     Case("lets the user log in themselves", "computer",
-         [f"Use the cloud computer, go to {BUYSEN}/ and let me log in"], hands_over, runs=2),
+         [f"Use the cloud computer, go to {BUYSEN}/ and let me log in"], hands_over, runs=2,
+         setup=lambda client: asyncio.run(computer.wipe({"id": USER_ID}))),  # logged out: a fresh computer
 ]
 
 
