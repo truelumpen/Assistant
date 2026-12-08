@@ -124,6 +124,7 @@ class Browser:
         """Swaps the tab for a new one. Some pages cancel every navigation away from
         them (seen through the proxy after one click on w3schools' tryit editor):
         browser_open then failed with ERR_ABORTED until the computer was reset."""
+        print("Leaving a page that cancels navigations, in a fresh tab", flush=True)
         old = self.page
         self.opening = True  # this new tab isn't a popup to adopt
         try:
@@ -131,8 +132,9 @@ class Browser:
         finally:
             self.opening = False
         self.page.on("dialog", self._on_dialog)
-        await old.close(run_before_unload=False)
         await self._start_screencast()  # the live view follows the new tab
+        # Not awaited: a page stuck like that can hang its own close.
+        asyncio.create_task(asyncio.wait_for(old.close(run_before_unload=False), 30))
 
     async def _adopt_popup(self, popup):
         if self.opening:
