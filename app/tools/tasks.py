@@ -1,11 +1,12 @@
 """Scheduled tasks: the assistant saves a task with a time, and app/scheduler.py
-runs it then, in a new chat, as if the user had just asked.
+runs it then, in the chat it was asked in, as if the user had just asked.
 
 Times are written and shown in the user's timezone (their browser reports it)
 and stored in UTC. A repeating task keeps its wall-clock time across daylight
 saving changes: "daily at 9:00" stays 9:00.
 """
 
+import re
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -66,6 +67,40 @@ REPEAT_WORDS = {
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
 
+# What the user's own words say about repeating. qwen often leaves `repeat` out:
+# "three times a day at 10, 14 and 18" became three one-off tasks, and it then told
+# the user they would repeat. So when it does, the code reads the request itself.
+SAYS_REPEAT = [
+    ("weekdays", re.compile(r"\bweekdays?\b|\bwork ?days?\b|monday (to|through|-) ?friday|mon ?- ?fri", re.I)),
+    ("weekly", re.compile(r"\b(every|each) (week|(mon|tues|wednes|thurs|fri|satur|sun)day)\b|\bweekly\b", re.I)),
+    ("daily", re.compile(
+        r"\b(every|each) (day|morning|afternoon|evening|night)\b|\beveryday\b|\bdaily\b|"
+        r"\btimes? (a|per) day\b|\bevery \d+ hours\b", re.I)),
+]
+
+
+def says_repeat(request: str) -> str:
+    return next((repeat for repeat, words in SAYS_REPEAT if words.search(request or "")), "")
+
+
+def split_times(time: str) -> list[str]:
+    """'10:00, 14:00 and 18:00' -> three times. A full date-time stays whole."""
+    if "T" in time or "-" in time:
+        return [time]
+    return [t for t in re.split(r"\s*(?:,|;|&|\band\b)\s*", time) if t.strip()]
+
+
+def same_slot(moment: datetime, other: datetime, repeat: str, user: dict) -> bool:
+    """Whether two runs of a task are the same schedule: for a daily task, the
+    same time of day; for a weekly one, also the same weekday."""
+    a, b = moment.astimezone(zone(user)), other.astimezone(zone(user))
+    if not repeat:
+        return a == b
+    if repeat == "weekly":
+        return (a.weekday(), a.time()) == (b.weekday(), b.time())
+    return a.time() == b.time()
+
+
 def parse_clock(text: str) -> tuple[int, int]:
     """'17:00', '5 pm', '5:30pm', '9' -> (hour, minute)."""
     text = text.strip().lower().replace(".", "")
@@ -121,27 +156,40 @@ async def schedule_task(
         day, repeat = "today", repeat or REPEAT_WORDS[day]
     elif day.removeprefix("every ") in WEEKDAYS:
         day, repeat = day.removeprefix("every "), repeat or ("weekly" if day.startswith("every ") else "")
+    if repeat == "" and not in_minutes:
+        repeat = says_repeat(user.get("request", ""))  # see SAYS_REPEAT
     if repeat not in REPEATS:
         return NOT_DONE + "repeat must be daily, weekdays, weekly, or empty for once."
     if not time and not in_minutes:
         return NOT_DONE + "give a time (HH:MM) or in_minutes."
+    return "\n".join(_schedule_one(user, task, day, t, in_minutes, repeat) for t in split_times(time) or [""])
+
+
+def _schedule_one(user: dict, task: str, day: str, time: str, in_minutes: int | None, repeat: str) -> str:
     try:
         moment = resolve(user, day, time, in_minutes, repeat)
     except (ValueError, TypeError):
         return NOT_DONE + "give day as today, tomorrow, a weekday or YYYY-MM-DD, and time as HH:MM."
     now = now_for(user)
     if moment < now - timedelta(minutes=1):
-        return NOT_DONE + f"that time has passed. It's now {describe(now, user)}."
+        return NOT_DONE + f"{time} has passed. It's now {describe(now, user)}."
     with get_db() as db:
-        count = db.execute("SELECT COUNT(*) FROM tasks WHERE user_id = ?", (user["id"],)).fetchone()[0]
-        if count >= MAX_TASKS:
+        mine = db.execute("SELECT id, task, run_at, repeat FROM tasks WHERE user_id = ?", (user["id"],)).fetchall()
+        for t in mine:
+            if t["task"] == task and t["repeat"] == repeat and same_slot(from_stored(t["run_at"]), moment, repeat, user):
+                return f"Already scheduled (task {t['id']}): {describe(moment, user)}{then(repeat)}."
+        if len(mine) >= MAX_TASKS:
             return NOT_DONE + "the user has too many scheduled tasks. Ask them to cancel some first."
         task_id = db.execute(
-            "INSERT INTO tasks (user_id, task, run_at, repeat) VALUES (?, ?, ?, ?) RETURNING id",
-            (user["id"], task, to_stored(moment), repeat),
+            "INSERT INTO tasks (user_id, task, run_at, repeat, chat_id) VALUES (?, ?, ?, ?, ?) RETURNING id",
+            (user["id"], task, to_stored(moment), repeat, user.get("chat_id")),
         ).fetchone()["id"]
-    when = describe(moment, user) + ("" if not repeat else f", then {REPEATS[repeat]}")
-    return f"Scheduled (task {task_id}) for {when}. Tell the user this time."
+    return f"Scheduled (task {task_id}) for {describe(moment, user)}{then(repeat)}. Tell the user this."
+
+
+def then(repeat: str) -> str:
+    # Said either way: told nothing, the model claimed one-off tasks would repeat.
+    return f", then {REPEATS[repeat]}" if repeat else ", once only (it does not repeat)"
 
 
 def user_tasks(user: dict) -> list[dict]:
@@ -177,7 +225,8 @@ TOOLS = [
         name="schedule_task",
         description=(
             "Do something later, at a set time: a reminder, or a task to run then (e.g. check the "
-            "weather every morning). At that time you get the task again in a new chat and do it."
+            "weather every morning). At that time you get the task again in this chat and do it. "
+            "For something that repeats, set repeat; several times a day: give them all in time."
         ),
         parameters={
             "type": "object",
@@ -190,7 +239,10 @@ TOOLS = [
                     "type": "string",
                     "description": "today, tomorrow, a weekday (e.g. friday) or YYYY-MM-DD. Default today",
                 },
-                "time": {"type": "string", "description": "Time of day, 24-hour HH:MM, e.g. 17:00"},
+                "time": {
+                    "type": "string",
+                    "description": "Time of day, 24-hour HH:MM, e.g. 17:00; several: 10:00, 14:00, 18:00",
+                },
                 "in_minutes": {
                     "type": "integer",
                     "description": "Instead of day and time, for 'in 20 minutes' or 'in 2 hours' (120)",
@@ -198,7 +250,7 @@ TOOLS = [
                 "repeat": {
                     "type": "string",
                     "enum": ["", "daily", "weekdays", "weekly"],
-                    "description": "Empty for once",
+                    "description": "daily also for 'every morning' or 'three times a day'. Empty for once",
                 },
             },
             "required": ["task"],

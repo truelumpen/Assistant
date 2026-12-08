@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     task       TEXT NOT NULL,          -- what to do, in the user's words
     run_at     TEXT NOT NULL,          -- next run, UTC "YYYY-MM-DD HH:MM:SS"
     repeat     TEXT NOT NULL DEFAULT '' CHECK (repeat IN ('', 'daily', 'weekdays', 'weekly')),
+    chat_id    INTEGER,                -- where it was asked for, and where its replies go
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -103,6 +104,7 @@ def init_db() -> None:
         added = {
             "messages": ["trace TEXT"],
             "users": ["default_prompt TEXT NOT NULL DEFAULT ''", "timezone TEXT NOT NULL DEFAULT 'UTC'"],
+            "tasks": ["chat_id INTEGER"],
         }
         for table, wanted in added.items():
             columns = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}

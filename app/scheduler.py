@@ -3,7 +3,9 @@
 A loop in the web app checks every CHECK_EVERY seconds. Each due task is
 claimed first (deleted, or moved to its next time if it repeats), so a crash
 or restart mid-run never runs it twice. Then it runs like a message from the
-user, in a new chat, with no one there to approve risky actions. The reply
+user, in the chat it was asked in (with that chat's history, so it knows what
+came before; a new chat if that one is gone), with no one there to approve
+risky actions. The reply
 also goes to Telegram if the user connected it.
 
 The server is off at night: tasks that came due meanwhile run as soon as it
@@ -16,7 +18,9 @@ from datetime import UTC, datetime, timedelta
 
 from app import agent
 from app.auth import load_user
-from app.chat import SCHEDULED, default_prompt_exchange, record, save_reply, system_prompt
+from app.chat import (
+    HISTORY_LIMIT, SCHEDULED, default_prompt_exchange, record, save_reply, system_prompt, to_model_messages,
+)
 from app.db import get_db
 from app.plugins import store, telegram
 from app.plugins.registry import PLUGINS, is_enabled, status
@@ -47,8 +51,22 @@ def user_timezone(db, user_id: int) -> str:
     return row["timezone"] if row else "UTC"
 
 
+def earlier_messages(user: dict, chat_id: int | None) -> list[dict] | None:
+    """The chat a task was asked in, for the model as send_message gives it;
+    None if there's no such chat any more."""
+    if not chat_id:
+        return None
+    with get_db() as db:
+        if not db.execute("SELECT 1 FROM chats WHERE id = ? AND user_id = ?", (chat_id, user["id"])).fetchone():
+            return None
+        recent = db.execute(
+            "SELECT * FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT ?", (chat_id, HISTORY_LIMIT - 1)
+        ).fetchall()
+    return [m for row in reversed(recent) for m in to_model_messages(user, row, latest=False)]
+
+
 async def run_task(row: dict, now: datetime) -> int | None:
-    """Runs one task in a new chat. Returns the chat's id."""
+    """Runs one task in the chat it was asked in. Returns the chat's id."""
     user = load_user(row["user_id"])
     if user is None:
         return None
@@ -58,25 +76,31 @@ async def run_task(row: dict, now: datetime) -> int | None:
         message += f"\n(It was due {describe(due, user)}; the server was off, so it runs late.)"
     # The model also gets a nudge the chat doesn't show: small models otherwise chat on.
     nudge = "\nDo it now. If it's a reminder, reply with only the reminder, in one short sentence."
+    earlier = earlier_messages(user, row.get("chat_id"))
     history = [
         {"role": "system", "content": system_prompt(user)},
         *default_prompt_exchange(user),
+        *(earlier or []),
         {"role": "user", "content": message + nudge},
     ]
     turn_start = len(history)
     reply, steps = "", []
+    chat_id = row.get("chat_id") if earlier is not None else None
     try:
-        async for event in agent.run_turn(user, history, unattended=True):
+        async for event in agent.run_turn({**user, "chat_id": chat_id, "request": ""}, history, unattended=True):
             reply += record(user, event, steps)
     except Exception:
         log.exception("Scheduled task %s failed", row["id"])
         reply = reply or "I couldn't do this scheduled task: the model was unreachable."
-    # The chat appears only now, finished, so the page's "new chat" notice shows the answer.
+    # The messages appear only now, finished, so the page's notice shows the answer.
     with get_db() as db:
-        chat_id = db.execute(
-            "INSERT INTO chats (user_id, title) VALUES (?, ?) RETURNING id",
-            (user["id"], f"⏰ {row['task']}"[:60]),
-        ).fetchone()["id"]
+        if chat_id is None:
+            chat_id = db.execute(
+                "INSERT INTO chats (user_id, title) VALUES (?, ?) RETURNING id",
+                (user["id"], f"⏰ {row['task']}"[:60]),
+            ).fetchone()["id"]
+        else:
+            db.execute("UPDATE chats SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", (chat_id,))
         db.execute("INSERT INTO messages (chat_id, role, content) VALUES (?, 'user', ?)", (chat_id, message))
     save_reply(chat_id, reply, steps, history[turn_start:])
     await tell_on_telegram(user, reply)

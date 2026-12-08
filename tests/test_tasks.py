@@ -44,7 +44,7 @@ def test_the_assistant_schedules_a_reminder_in_the_users_timezone(client, alice,
 
 def test_a_time_in_the_past_is_refused(alice):
     result = asyncio.run(tasks.schedule_task(alice, "Too late", "2020-01-01 09:00"))
-    assert result.startswith("Not scheduled") and "that time has passed" in result
+    assert result.startswith("Not scheduled") and "has passed" in result
 
 
 def test_a_due_task_runs_in_a_new_chat(client, alice, fake_model):
@@ -152,3 +152,51 @@ def test_a_repeat_put_in_the_day_still_works(client, alice):
     asyncio.run(tasks.schedule_task(alice, "Weather", "08:00", day="weekdays"))
     asyncio.run(tasks.schedule_task(alice, "Gym", "18:00", day="every friday"))
     assert sorted(t["repeat"] for t in client.get("/api/tasks").json()) == ["every week", "every weekday"]
+
+
+def test_a_task_replies_in_the_chat_it_was_asked_in_with_its_history(client, alice, fake_model):
+    chat = client.post("/api/chats").json()
+    fake_model.rounds = [["Noted, I'll send one."]]
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Post ideas about Rust, please"})
+    asyncio.run(tasks.schedule_task({**alice, "chat_id": chat["id"]}, "Send a post idea", "2999-01-01 09:00"))
+    fake_model.rounds = [["Idea: borrow checker myths"]]
+    cursor = client.get("/api/scheduled-replies").json()["cursor"]
+
+    asyncio.run(scheduler.run_due(now=datetime(2999, 1, 1, 9, 0, 30, tzinfo=UTC)))
+
+    assert [c["id"] for c in client.get("/api/chats").json()] == [chat["id"]]  # no new chat
+    messages = client.get(f"/api/chats/{chat['id']}/messages").json()
+    assert messages[-2]["content"] == f"{SCHEDULED} Send a post idea"
+    assert messages[-1]["content"] == "Idea: borrow checker myths"
+    assert any("Rust" in m["content"] for m in fake_model.seen[-1])  # it saw the chat so far
+    [reply] = client.get("/api/scheduled-replies", params={"after": cursor}).json()["replies"]
+    assert reply["chat_id"] == chat["id"] and reply["content"] == "Idea: borrow checker myths"
+
+
+def test_a_task_whose_chat_is_gone_gets_a_new_one(client, alice, fake_model):
+    chat = client.post("/api/chats").json()
+    asyncio.run(tasks.schedule_task({**alice, "chat_id": chat["id"]}, "Stretch", "2999-01-01 09:00"))
+    client.delete(f"/api/chats/{chat['id']}")
+    asyncio.run(scheduler.run_due(now=datetime(2999, 1, 1, 9, 0, 30, tzinfo=UTC)))
+    [new] = client.get("/api/chats").json()
+    assert new["title"] == "⏰ Stretch"
+
+
+def test_the_users_words_set_the_repeat_the_model_left_out(alice):
+    asked = {**alice, "request": "send me a post idea three times a day at 10, 14 and 18"}
+    result = asyncio.run(tasks.schedule_task(asked, "Send a post idea", "10:00, 14:00 and 18:00"))
+    assert result.count("then every day") == 3
+    assert {t["repeat"] for t in tasks.user_tasks(alice)} == {"every day"}
+
+
+def test_every_weekday_on_scattered_days_becomes_one_task_per_time(alice):
+    asked = {**alice, "request": "make sure it is every weekday"}
+    for day, time in [("wednesday", "10:00"), ("thursday", "14:00"), ("monday", "10:00")]:
+        asyncio.run(tasks.schedule_task(asked, "Send a post idea", time, day=day))
+    assert sorted((t["when"][-5:], t["repeat"]) for t in tasks.user_tasks(alice)) == [
+        ("10:00", "every weekday"), ("14:00", "every weekday")]  # Monday 10:00 was a duplicate
+
+
+def test_a_one_off_says_it_does_not_repeat(alice):
+    result = asyncio.run(tasks.schedule_task({**alice, "request": "remind me at 9 tomorrow"}, "Call", "09:00", "tomorrow"))
+    assert "once only" in result

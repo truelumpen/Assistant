@@ -253,6 +253,25 @@ def list_chats(user: dict = Depends(current_user)):
     return [dict(r) for r in rows]
 
 
+@router.get("/scheduled-replies")
+def scheduled_replies(after: int = -1, user: dict = Depends(current_user)):
+    """Replies to scheduled tasks newer than message `after`, for the page's notice.
+    Without `after`, only the cursor to start from."""
+    with get_db() as db:
+        cursor = db.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0]
+        if after < 0:
+            return {"cursor": cursor, "replies": []}
+        rows = db.execute(
+            """SELECT m.id, m.chat_id, m.content FROM messages m JOIN chats c ON c.id = m.chat_id
+               WHERE c.user_id = ? AND m.role = 'assistant' AND m.id > ?
+                 AND (SELECT u.content FROM messages u WHERE u.chat_id = m.chat_id AND u.id < m.id
+                      ORDER BY u.id DESC LIMIT 1) LIKE ?
+               ORDER BY m.id""",
+            (user["id"], after, SCHEDULED + "%"),
+        ).fetchall()
+    return {"cursor": cursor, "replies": [dict(r) for r in rows]}
+
+
 SEARCH_RESULTS = 30
 SNIPPET = 90  # characters of text around the match
 
@@ -478,7 +497,9 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
         # Counted here, not before: a stream that never starts must not hold a place.
         replying[user["id"]] = replying.get(user["id"], 0) + 1
         try:
-            async for event in with_heartbeat(agent.run_turn(user, history, browsing=browsing)):
+            # The tools learn where they're asked from: a scheduled task replies in this chat.
+            asked = {**user, "chat_id": chat_id, "request": body.content}
+            async for event in with_heartbeat(agent.run_turn(asked, history, browsing=browsing)):
                 if event is None:
                     yield ": still working\n\n"  # an SSE comment: keeps the connection open
                     continue

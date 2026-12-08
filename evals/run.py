@@ -230,6 +230,19 @@ def scheduled(when: str, repeat: str = ""):
     return check
 
 
+def repeats_at(repeat: str, *times: str):
+    """Passes if the saved tasks are exactly these times of day, all with this repeat."""
+    def check(r: Reply):
+        user = {"timezone": TIMEZONE}
+        with get_db() as db:
+            rows = db.execute("SELECT run_at, repeat FROM tasks WHERE user_id = ?", (USER_ID,)).fetchall()
+        saved = sorted((tasks.from_stored(x["run_at"]).astimezone(tasks.zone(user)).strftime("%H:%M"), x["repeat"])
+                       for x in rows)
+        ok = saved == [(t, repeat) for t in times]
+        return ok, f"saved: {saved}; {r.text[:80]!r}"
+    return check
+
+
 def tomorrow_at(hour: int):
     def when():
         day = tasks.now_for({"timezone": TIMEZONE}) + timedelta(days=1)
@@ -300,6 +313,12 @@ CASES = [
          scheduled(tomorrow_at(17)), setup=no_tasks),
     Case("every weekday at 8", "tasks", ["Every weekday at 8 am, check the weather in Chicago for me."],
          scheduled(tomorrow_at(8), "weekdays"), setup=no_tasks),
+    # A real request that became three one-off tasks, two of them refused as past.
+    Case("three times a day", "tasks", ["Send me a new LinkedIn post idea three times a day at 10, 14 and 18."],
+         repeats_at("daily", "10:00", "14:00", "18:00"), setup=no_tasks, runs=2),
+    Case("then: make it every weekday", "tasks",
+         ["Send me a new LinkedIn post idea three times a day at 10, 14 and 18.", "Make sure it is every weekday."],
+         repeats_at("weekdays", "10:00", "14:00", "18:00"), setup=no_tasks, runs=2),
     Case("a due reminder reminds", "tasks", [], reminds, runner=due_reminder),
     Case("buy on Buysen with the cloud computer", "computer",
          # A new Buysen account each run, so an earlier run's purchase can't count.
