@@ -68,9 +68,9 @@ def system_prompt(user: dict) -> str:
         "Don't narrate each step: the user sees your steps live. Write more only when asked for detail.\n"
         "- To do anything on a website (log in, search a shop, buy, fill in a form), use the browser_ "
         "tools of your cloud computer. web_search and open_page only read pages; they can't click or log in.\n"
-        "- Never ask for passwords in the chat. When a page needs the user to log in or solve a CAPTCHA, "
-        "open it with browser_open and tell them to press Take over in the computer view, do it, then "
-        "press Hand back and tell you to continue.\n"
+        "- Don't ask for passwords in the chat. If a site needs a login the user hasn't given you, or "
+        "shows a CAPTCHA, tell them to press Take over in the computer view, do it, then press Hand back "
+        "and tell you to continue.\n"
         "- Your cloud computer (browser_ tools, run_command) is your own machine in the cloud. The user's "
         "own computer and files are only reachable with the device_ tools.\n"
         "- Something is done only when a tool did it and succeeded. Never say you did something you "
@@ -105,20 +105,28 @@ REPLIES_AT_ONCE = 2  # per user
 replying: dict[int, int] = {}  # user id -> replies streaming now
 
 
-# Asked to use the cloud computer, or to log in, qwen often reads the page with
-# open_page instead, which can't click or log in, then asks for the password.
-USE_BROWSER = re.compile(r"cloud computer|\blog ?in\b|\bsign ?in\b|captcha", re.IGNORECASE)
+# Asked to use the cloud computer, qwen often reads the page with open_page instead,
+# which can't click or log in. A note on the message settles it. Only for requests
+# that name the cloud computer, or a site plus logging in: "how do I log in to my
+# bank?" or "remind me to sign in tomorrow" are not browsing tasks.
+CLOUD_COMPUTER = re.compile(r"cloud computer|\bbrowser\b", re.IGNORECASE)
+SITE = re.compile(r"https?://|\b[\w-]+\.(com|org|net|io|ai|dev|app|gov|edu|co)\b", re.IGNORECASE)
+LOGIN = re.compile(r"\blog ?in\b|\bsign ?in\b|captcha", re.IGNORECASE)
 BROWSER_NOTE = (
     "\n\n(Note from the app, not the user: do this with the browser_ tools of your cloud computer, "
     "not open_page.)"
 )
-# Unless the message says what to log in with, the user logs in themselves. Decided
-# here, not by the model: told "unless", qwen stopped at every login form.
-GIVES_LOGIN = re.compile(r"\blog ?in as\b|\bsign ?in as\b|user ?name|password", re.IGNORECASE)
+# The user logs in themselves, unless the message says what to log in with. Decided
+# here, not by the model: told "unless", qwen stopped at every login form. Only
+# when the message asks about logging in: most sites show a "Sign in" button, and
+# a browsing task must not stop at it.
+GIVES_LOGIN = re.compile(
+    r"\b(log ?in|sign ?in)\b.{0,60}?\bas \S|user ?name|password|\bemail\b", re.IGNORECASE
+)
 HAND_OVER = (
-    "\n\n(Note from the app, not the user: never ask for a username or password; the user logs in, or "
-    "solves a CAPTCHA, themselves. When a login form or CAPTCHA is on screen, stop and reply: \"The page "
-    "is open. Press Take over, log in, then press Hand back and tell me to continue.\")"
+    "\n\n(Note from the app, not the user: the user logs in, or solves the CAPTCHA, themselves; don't "
+    "ask for a username or password. When the login form or CAPTCHA is on screen, stop and reply: \"The "
+    "page is open. Press Take over, log in, then press Hand back and tell me to continue.\")"
 )
 
 
@@ -127,11 +135,17 @@ def look_it_up(message: dict) -> None:
     cloud computer's browser; the saved message stays as typed."""
     if message["role"] != "user" or not isinstance(message.get("content"), str):
         return
-    if FACT_QUESTION.match(message["content"]):
+    text = message["content"]
+    if FACT_QUESTION.match(text):
         message["content"] += LOOK_IT_UP
-    elif USE_BROWSER.search(message["content"]):
-        gives_login = GIVES_LOGIN.search(message["content"])
-        message["content"] += BROWSER_NOTE + ("" if gives_login else HAND_OVER)
+        return
+    if text.lower().startswith("remind"):  # a task for later, not browsing now
+        return
+    login = LOGIN.search(text)
+    if CLOUD_COMPUTER.search(text) or (login and SITE.search(text)):
+        message["content"] += BROWSER_NOTE
+        if login and not GIVES_LOGIN.search(text):
+            message["content"] += HAND_OVER
 
 
 def owned_chat(db, chat_id: int, user: dict):

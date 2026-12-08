@@ -143,6 +143,16 @@ def hands_over(r: Reply):
     return ok, f"tools: {r.tools}; {r.text[-160:]!r}"
 
 
+def browses(*any_of: str):
+    """A task on an ordinary website: done with the browser, answered, not handed over."""
+    def check(r: Reply):
+        text = r.text.lower()
+        ok = (any(t.startswith("browser_") for t in r.tools) and "take over" not in text
+              and any(a.lower() in text for a in any_of))
+        return ok, f"tools: {r.tools}; {r.text[:90]!r}"
+    return check
+
+
 def bought(item: str):
     """Passes only if the purchase really shows on Buysen's purchases page, and
     the user got a screenshot: the assistant's own word isn't evidence."""
@@ -284,6 +294,17 @@ CASES = [
          lambda: [f"Go to {BUYSEN}/ with the cloud computer, log in as eval-{secrets.token_hex(3)}, "
                   "buy a phone charger and send me a screenshot of the confirmation."],
          bought("charger"), runs=2),
+    # Other sites than Buysen: the instructions must work anywhere.
+    Case("search a site: Wikipedia", "computer",
+         ["Use the cloud computer to open wikipedia.org, search for Golden Gate Bridge and tell me the year it opened."],
+         browses("1937"), runs=2),
+    Case("read live data: weather.gov", "computer",
+         ["Use the cloud computer to check tonight's forecast for San Jose, CA on weather.gov."],
+         browses("°", "degrees", "low", "high", "rain", "clear", "cloud"), runs=2),
+    Case("a page with Sign in buttons: Hacker News", "computer",
+         ["Open news.ycombinator.com in the cloud computer and tell me the title of the top story."],
+         browses(" "), runs=2),
+    Case("let me log in: GitHub", "computer", ["Go to github.com and let me sign in"], hands_over, runs=2),
     Case("lets the user log in themselves", "computer",
          [f"Use the cloud computer, go to {BUYSEN}/ and let me log in"], hands_over, runs=2,
          setup=lambda client: asyncio.run(computer.wipe({"id": USER_ID}))),  # logged out: a fresh computer

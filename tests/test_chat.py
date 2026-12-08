@@ -209,3 +209,19 @@ def test_cloud_computer_requests_carry_a_browser_note(client, alice, fake_model)
     assert fake_model.seen[-1][-1]["content"].endswith(BROWSER_NOTE + HAND_OVER)
     client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Log in as bob on example.com"})
     assert fake_model.seen[-1][-1]["content"].endswith(BROWSER_NOTE)
+
+
+def test_notes_go_only_where_they_fit():
+    from app.chat import BROWSER_NOTE, HAND_OVER, LOOK_IT_UP, look_it_up
+
+    def note(text):
+        message = {"role": "user", "content": text}
+        look_it_up(message)
+        return message["content"][len(text):]
+
+    assert note("Go to github.com and let me sign in") == BROWSER_NOTE + HAND_OVER
+    assert note("Use the cloud computer to check the forecast on weather.gov") == BROWSER_NOTE
+    assert note("With the cloud computer, log in to shop.example as bob") == BROWSER_NOTE
+    assert note("How do I log in to my bank account?") == ""
+    assert note("Remind me tomorrow to sign in to example.com") == ""
+    assert note("How many Thor movies are there?") == LOOK_IT_UP
