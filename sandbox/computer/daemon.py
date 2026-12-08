@@ -30,6 +30,12 @@ TEXT_CHARS = 3_000
 SHELL_CHARS = 8_000
 
 # Marks every visible, interactive element with a number and describes it in one line.
+# Embedded frames big enough to hold something to use (not tracking pixels or hidden ads).
+FRAMES_JS = """() => [...document.querySelectorAll('iframe, frame')].filter(f => {
+    const r = f.getBoundingClientRect();
+    return r.width >= 150 && r.height >= 100 && getComputedStyle(f).visibility !== 'hidden';
+}).length"""
+
 SNAPSHOT_JS = """() => {
   const selector = 'a[href], button, input:not([type=hidden]), textarea, select, summary,' +
     '[role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [contenteditable=true],' +
@@ -127,9 +133,15 @@ class Browser:
         await self.page.wait_for_load_state("domcontentloaded")
         elements = await self.page.evaluate(SNAPSHOT_JS)
         text = (await self.page.inner_text("body"))[:TEXT_CHARS]
+        frames = await self.page.evaluate(FRAMES_JS)
+        hidden = (
+            f"\n\n{frames} embedded frame(s) on this page (a player, a widget, a preview): what's inside "
+            "isn't in the text or the list above. To see it, use browser_screenshot; to click in it, browser_click_at."
+            if frames else ""
+        )
         return (
             f"URL: {self.page.url}\nTitle: {await self.page.title()}\n\n"
-            f"Page text (start):\n{text}\n\nInteractive elements:\n{elements or '(none)'}"
+            f"Page text (start):\n{text}\n\nInteractive elements:\n{elements or '(none)'}{hidden}"
         )
 
     async def element(self, ref: int):
