@@ -13,6 +13,7 @@ import base64
 import json
 import os
 import secrets
+from pathlib import Path
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -84,6 +85,11 @@ class Browser:
             locale="en-US",
             timezone_id=TIMEZONE,
         )
+        # A computer that was stopped hard leaves Chromium's profile locks behind, and the
+        # next start refuses the profile as "in use on another computer". Only one browser
+        # ever runs here, so a lock found at startup is always stale.
+        for lock in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+            Path(PROFILE, lock).unlink(missing_ok=True)
         self.context = await self.playwright.chromium.launch_persistent_context(PROFILE, **options)
         agent = await self.context.pages[0].evaluate("navigator.userAgent") if self.context.pages else ""
         if "Headless" in agent:  # the User-Agent can only be set at launch: start again with it fixed
