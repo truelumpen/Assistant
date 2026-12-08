@@ -312,7 +312,7 @@ CASES = [
          browses("1937"), runs=2),
     Case("a button inside an embedded frame", "computer",
          ["Use the cloud computer to open https://www.w3schools.com/js/tryit.asp?filename=tryjs_myfirst, "
-          "press the button in the result pane on the right, and tell me what it shows."],
+          "press the \"Click me to display Date and Time\" button and tell me what it shows."],
          clicks_by_position("2026"), runs=2),
     Case("search, open a result, read it: GitHub", "computer",
          ["Use the cloud computer to search GitHub for the FastAPI repository and tell me how many stars it has."],
