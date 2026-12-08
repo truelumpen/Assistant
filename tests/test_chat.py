@@ -200,3 +200,10 @@ def test_search_finds_chats_by_title_and_message_text(client, alice, fake_model)
     bob = make_user("bob")
     app.dependency_overrides[current_user] = lambda: bob
     assert client.get("/api/search", params={"q": "palo"}).json() == []
+
+
+def test_cloud_computer_requests_carry_a_browser_note(client, alice, fake_model):
+    from app.chat import BROWSER_NOTE
+    chat = client.post("/api/chats").json()
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Go to example.com and let me log in"})
+    assert fake_model.seen[-1][-1]["content"].endswith(BROWSER_NOTE)

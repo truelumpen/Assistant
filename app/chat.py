@@ -105,11 +105,24 @@ REPLIES_AT_ONCE = 2  # per user
 replying: dict[int, int] = {}  # user id -> replies streaming now
 
 
+# Asked to use the cloud computer, or to log in, qwen often reads the page with
+# open_page instead, which can't click or log in, then asks for the password.
+USE_BROWSER = re.compile(r"cloud computer|\blog ?in\b|\bsign ?in\b|captcha", re.IGNORECASE)
+BROWSER_NOTE = (
+    "\n\n(Note from the app, not the user: do this with the browser_ tools of your cloud computer, "
+    "not open_page. If the user must log in or solve a CAPTCHA, tell them to press Take over.)"
+)
+
+
 def look_it_up(message: dict) -> None:
-    """Adds the note to the model's copy of a fact question; the saved message stays as typed."""
-    if message["role"] == "user" and isinstance(message.get("content"), str) \
-            and FACT_QUESTION.match(message["content"]):
+    """Adds a note to the model's copy of a fact question, or of a request for the
+    cloud computer's browser; the saved message stays as typed."""
+    if message["role"] != "user" or not isinstance(message.get("content"), str):
+        return
+    if FACT_QUESTION.match(message["content"]):
         message["content"] += LOOK_IT_UP
+    elif USE_BROWSER.search(message["content"]):
+        message["content"] += BROWSER_NOTE
 
 
 def owned_chat(db, chat_id: int, user: dict):
