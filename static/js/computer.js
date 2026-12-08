@@ -33,6 +33,16 @@ function connect() {
     els.screenHint.hidden = true;
     els.computerUrl.textContent = url === "about:blank" ? "" : url;
   };
+  // EventSource retries a dropped connection by itself, but gives up for good on an
+  // error answer, e.g. while the computer is still starting on the first browsing
+  // step. Try again until it's up, for as long as the panel is open.
+  stream.onerror = () => {
+    if (stream?.readyState !== EventSource.CLOSED) return;
+    stream = null;
+    setTimeout(() => {
+      if (!els.computer.hidden && !document.hidden) connect();
+    }, 2000);
+  };
 }
 
 function disconnect() {

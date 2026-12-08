@@ -91,6 +91,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 .chat { position: relative; }
 .pop-out { position: absolute; top: 10px; right: 12px; z-index: 5; }
+/* Room for it above the first message, so it never sits on a bubble. */
+.chat:has(.pop-out:not([hidden])) .messages { padding-top: 52px; }
 .chat-list { flex: 1; overflow-y: auto; margin: 8px 0; display: flex; flex-direction: column; gap: 2px; }
 .chat-item {
   display: flex; align-items: center; border-radius: 10px; padding: 0 4px 0 10px;
@@ -390,6 +392,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   }
   .sidebar.open { transform: none; }
   .side-top, .pop-out { display: none !important; }
+  .chat:has(.pop-out:not([hidden])) .messages { padding-top: 16px; }
   .scrim { position: fixed; inset: 0; z-index: 10; background: var(--shade); display: none; }
   .sidebar.open + .scrim { display: block; }
   .messages { padding: 16px 12px; }
