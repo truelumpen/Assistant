@@ -144,10 +144,12 @@ def hands_over(r: Reply):
 
 
 def browses(*any_of: str):
-    """A task on an ordinary website: done with the browser, answered, not handed over."""
+    """A task on an ordinary website: done on the cloud computer (browser or terminal),
+    answered, not handed over."""
     def check(r: Reply):
         text = r.text.lower()
-        ok = (any(t.startswith("browser_") for t in r.tools) and "take over" not in text
+        on_computer = any(t.startswith("browser_") or t == "run_command" for t in r.tools)
+        ok = (on_computer and "take over" not in text
               and any(a.lower() in text for a in any_of))
         return ok, f"tools: {r.tools}; {r.text[:90]!r}"
     return check
