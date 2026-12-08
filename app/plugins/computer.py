@@ -47,7 +47,7 @@ async def browser_read(user: dict) -> str:
 async def browser_screenshot(user: dict) -> Seen:
     result = await call(user, "GET", "browser/screenshot")
     _last_look[user["id"]] = time.time()
-    return Seen(f"Screenshot taken and shown to the user. {result['text']}", [result["image"]], keep=True)
+    return Seen(f"Here is the browser now. {result['text']}", [result["image"]])
 
 
 # ---------- The pointer: clicks by position on a screenshot ----------
@@ -137,8 +137,8 @@ TOOLS = [
     Tool(
         name="browser_screenshot",
         description=(
-            "Take a screenshot of the browser. The user sees it in the chat, and so do you. "
-            "Use it when the user asks for a screenshot or visual proof, e.g. of a purchase."
+            "Look at the browser: for what the page text misses (pictures, layout, embedded frames) "
+            "and before browser_click_at. Only you see it; the user watches the browser live."
         ),
         parameters={"type": "object", "properties": {}},
         run=browser_screenshot,

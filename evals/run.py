@@ -166,14 +166,14 @@ def clicks_by_position(*any_of: str):
 
 
 def bought(item: str):
-    """Passes only if the purchase really shows on Buysen's purchases page, and
-    the user got a screenshot: the assistant's own word isn't evidence."""
+    """Passes only if the purchase really shows on Buysen's purchases page:
+    the assistant's own word isn't evidence."""
     def check(r: Reply):
         page = asyncio.run(computer.browser_open({"id": USER_ID}, f"{BUYSEN}/bought"))
         today = time.strftime("%Y-%m-%d")
         on_page = item in page.lower() and today in page
-        ok = on_page and r.kept_images >= 1 and not r.errors
-        return ok, f"on purchases page: {on_page}; screenshots: {r.kept_images}; tools: {len(r.tools)}"
+        ok = on_page and not r.errors
+        return ok, f"on purchases page: {on_page}; tools: {len(r.tools)}"
     return check
 
 
@@ -304,7 +304,7 @@ CASES = [
     Case("buy on Buysen with the cloud computer", "computer",
          # A new Buysen account each run, so an earlier run's purchase can't count.
          lambda: [f"Go to {BUYSEN}/ with the cloud computer, log in as eval-{secrets.token_hex(3)}, "
-                  "buy a phone charger and send me a screenshot of the confirmation."],
+                  "buy a phone charger and tell me when it's done."],
          bought("charger"), runs=2),
     # Other sites than Buysen: the instructions must work anywhere.
     Case("search a site: Wikipedia", "computer",

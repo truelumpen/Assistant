@@ -510,8 +510,9 @@ def default_prompt_exchange(user: dict) -> list[dict]:
     if not own:
         return []
     return [
-        {"role": "user", "content": f"For every chat, unless I ask otherwise: {own}"},
-        {"role": "assistant", "content": "Understood."},
+        # Pinned: the last to go when a long chat must be cut to fit (agent.collect_garbage).
+        {"role": "user", "content": f"For every chat, unless I ask otherwise: {own}", "pinned": True},
+        {"role": "assistant", "content": "Understood.", "pinned": True},
     ]
 
 

@@ -5,12 +5,14 @@ results, maybe opens a page, then writes its answer. Each round is one call
 to the model; tool results are fed back in as "tool" messages.
 """
 
+import json
 import logging
 from collections.abc import AsyncIterator
 
 import httpx
 
 from app import approvals, llm
+from app.config import settings
 from app.plugins.registry import tools_for
 from app.tools.base import Seen, Shown, Tool
 
@@ -73,7 +75,7 @@ async def run_turn(
             text, calls = "", []
             if llm.gate.must_wait():
                 yield {"type": "queued"}
-            keep_latest_images(messages)
+            collect_garbage(messages, schemas)
             try:
                 # The GPU slot is held only while the model generates, never while a tool
                 # runs or an approval waits, so one slow user can't block everyone else.
@@ -130,17 +132,63 @@ async def run_turn(
     yield {"type": "token", "text": "\n\n_Stopped: that took too many steps._"}
 
 
-def keep_latest_images(messages: list[dict]) -> None:
-    """Screenshots are large: only the newest one stays in what the model reads,
-    so a long session on someone's screen doesn't overflow its context."""
-    seen_newest = False
-    for message in reversed(messages):
-        if message["role"] != "tool" or "images" not in message:
+# ---------- Garbage collection: what the model reads before each round ----------
+
+IMAGE_TOKENS = 1300  # about what qwen's vision encoder makes of one 1280x800 screenshot
+REPLY_ROOM = 2048    # left free in the context window for the reply itself
+PAGE_STUB = "\n(older view of the page removed; browser_read shows it now)"
+
+
+def tokens(message: dict) -> int:
+    """A rough count, on the safe side: about 3 characters a token, plus images."""
+    text = len(message.get("content") or "") + len(json.dumps(message.get("tool_calls") or []))
+    return text // 3 + IMAGE_TOKENS * len(message.get("images") or [])
+
+
+def collect_garbage(messages: list[dict], schemas: list[dict]) -> None:
+    """Frees what the model no longer needs, then makes the rest fit its context.
+
+    1. Screenshots it has already acted on: a page changes with each action, so an
+       image older than the model's latest call only misleads (and costs ~1300 tokens).
+    2. Older views of pages: only the newest page in full; earlier ones keep their URL.
+    3. If it still doesn't fit: the oldest exchanges of the chat, whole, then the
+       longest tool results of this reply cut short. Before this, an overflowing
+       chat lost its start silently, system prompt included."""
+    last_call = max((i for i, m in enumerate(messages) if m["role"] == "assistant"), default=-1)
+    newest_image = max((i for i, m in enumerate(messages) if m["role"] == "tool" and m.get("images")), default=-1)
+    newest_page = max(
+        (i for i, m in enumerate(messages) if m["role"] == "tool" and m["content"].startswith("URL: ")),
+        default=-1,
+    )
+    for i, m in enumerate(messages):
+        if m["role"] != "tool":
             continue
-        if seen_newest:
-            del message["images"]
-            message["content"] += "\n(older screenshot removed)"
-        seen_newest = True
+        if m["content"].startswith("URL: ") and i < newest_page and PAGE_STUB not in m["content"]:
+            m["content"] = "\n".join(m["content"].splitlines()[:2]) + PAGE_STUB
+        if m.get("images") and (i < last_call or i != newest_image):
+            del m["images"]
+            m["content"] += "\n(screenshot removed: take a new one before clicking by position)"
+
+    budget = settings.num_ctx - REPLY_ROOM - len(json.dumps(schemas)) // 3
+    newest_user = max(
+        (i for i, m in enumerate(messages) if m["role"] == "user" and m["content"] != RETRY_NOTE), default=0
+    )
+    while sum(map(tokens, messages)) > budget:
+        # The oldest message that is neither the system prompt, pinned, nor this request's own.
+        old = next((i for i, m in enumerate(messages[:newest_user]) if m["role"] != "system" and not m.get("pinned")), None)
+        if old is None:
+            break
+        del messages[old]
+        newest_user -= 1
+        # The chat must start with a user message, not with replies to a deleted one.
+        while old < newest_user and messages[old]["role"] != "user" and not messages[old].get("pinned"):
+            del messages[old]
+            newest_user -= 1
+    while sum(map(tokens, messages)) > budget:
+        longest = max(messages[newest_user:], key=lambda m: len(m["content"]) if m["role"] == "tool" else 0)
+        if longest["role"] != "tool" or len(longest["content"]) <= 600:
+            break  # nothing left to free; Ollama will cut what's over
+        longest["content"] = longest["content"][:600] + "\n[shortened to fit; read it again for the rest]"
 
 
 UNATTENDED = (
@@ -200,8 +248,10 @@ async def run_tool(
     elif isinstance(result, Shown):
         result, card = result.text, result.card
     end = {"type": "tool_end", "status": status}
-    if images:
-        end["image"] = images[-1]  # the chat shows the user what the assistant saw
+    # The chat shows the user what the assistant saw on their own screen. Not for the
+    # cloud computer: the user watches it live, and copies in the chat only cost space.
+    if images and not (tool and tool.shows_computer):
+        end["image"] = images[-1]
         if keep:
             end["keep"] = True
     if card:

@@ -216,18 +216,41 @@ def test_text_from_separate_rounds_gets_a_paragraph_break(client, alice, fake_mo
     assert "".join(e["text"] for e in events if e["type"] == "token") == "Let me check.\n\nDone."
 
 
-def test_only_the_newest_screenshot_stays_in_context():
-    from app.agent import keep_latest_images
+def test_garbage_collection_drops_used_screenshots_and_old_pages():
+    from app.agent import collect_garbage
 
     messages = [
+        {"role": "system", "content": "rules"},
         {"role": "user", "content": "Hi", "images": ["photo"]},  # the user's own image stays
-        {"role": "tool", "content": "first", "images": ["shot1"]},
-        {"role": "tool", "content": "second", "images": ["shot2"]},
+        {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "browser_open"}}]},
+        {"role": "tool", "content": "URL: a\nTitle: A\n\nlong page text", "images": ["shot1"]},
+        {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "browser_click"}}]},
+        {"role": "tool", "content": "URL: b\nTitle: B\n\nnew page text", "images": ["shot2"]},
     ]
-    keep_latest_images(messages)
-    assert messages[0]["images"] == ["photo"]
-    assert "images" not in messages[1] and "older screenshot removed" in messages[1]["content"]
-    assert messages[2]["images"] == ["shot2"]
+    collect_garbage(messages, [])
+    assert messages[1]["images"] == ["photo"]
+    assert "images" not in messages[3] and "screenshot removed" in messages[3]["content"]
+    assert "long page text" not in messages[3]["content"] and messages[3]["content"].startswith("URL: a\nTitle: A")
+    assert messages[5]["images"] == ["shot2"] and "new page text" in messages[5]["content"]
+
+
+def test_an_overflowing_chat_loses_its_oldest_exchanges_first(monkeypatch):
+    from app import agent
+
+    monkeypatch.setattr(agent.settings, "num_ctx", agent.REPLY_ROOM + 1000)
+    big = "x" * 1500  # 500 tokens
+    messages = [
+        {"role": "system", "content": "rules"},
+        {"role": "user", "content": "Keep it short", "pinned": True},
+        {"role": "assistant", "content": "Understood.", "pinned": True},
+        {"role": "user", "content": big},
+        {"role": "assistant", "content": big},
+        {"role": "user", "content": "old question"},
+        {"role": "assistant", "content": "old answer"},
+        {"role": "user", "content": "now"},
+    ]
+    agent.collect_garbage(messages, [])
+    assert [m["content"] for m in messages] == ["rules", "Keep it short", "Understood.", "old question", "old answer", "now"]
 
 
 def test_a_tools_screenshot_reaches_the_model_and_the_page(client, alice, fake_model, monkeypatch):
