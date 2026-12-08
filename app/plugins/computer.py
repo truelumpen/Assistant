@@ -118,7 +118,10 @@ TOOLS = [
     ),
     Tool(
         name="browser_type",
-        description="Type text into a field by its number. Set submit to press Enter afterwards.",
+        description=(
+            "Type text into a field by its number. Set submit to press Enter afterwards. "
+            "Returns the page; if suggestions appeared under the field, click the right one."
+        ),
         parameters={
             "type": "object",
             "properties": {"ref": REF, "text": {"type": "string"}, "submit": {"type": "boolean"}},

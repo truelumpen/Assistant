@@ -31,7 +31,8 @@ SHELL_CHARS = 8_000
 # Marks every visible, interactive element with a number and describes it in one line.
 SNAPSHOT_JS = """() => {
   const selector = 'a[href], button, input:not([type=hidden]), textarea, select, summary,' +
-    '[role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [contenteditable=true]';
+    '[role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [contenteditable=true],' +
+    '[role=option], [role=combobox], [role=searchbox], [role=radio], [role=switch]';  // options: search suggestions
   // Element n is kept at window.__agentRefs[n]. A list, not marker attributes,
   // because pages that re-render (search suggestions, React) wipe attributes.
   const refs = window.__agentRefs = [null];
@@ -235,9 +236,13 @@ async def click_ref(ref: int):
 async def type_text(body: Type):
     async def run():
         field = await browser.element(body.ref)
-        await field.fill(body.text, timeout=10000)
+        # Key by key, not fill(): many search boxes only show their suggestions on key presses.
+        await field.fill("", timeout=10000)
+        await field.press_sequentially(body.text, delay=20)
         if body.submit:
             await field.press("Enter")
+        else:
+            await asyncio.sleep(0.8)  # time for suggestions to appear in the page that's returned
     return await act(run)
 
 

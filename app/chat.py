@@ -114,7 +114,7 @@ SITE = re.compile(r"https?://|\b[\w-]+\.(com|org|net|io|ai|dev|app|gov|edu|co)\b
 LOGIN = re.compile(r"\blog ?in\b|\bsign ?in\b|captcha", re.IGNORECASE)
 BROWSER_NOTE = (
     "\n\n(Note from the app, not the user: do this with the browser_ tools of your cloud computer, "
-    "not open_page.)"
+    "not web_search or open_page.)"
 )
 # The user logs in themselves, unless the message says what to log in with. Decided
 # here, not by the model: told "unless", qwen stopped at every login form. Only
