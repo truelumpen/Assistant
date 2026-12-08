@@ -205,7 +205,16 @@ async def act(action) -> dict:
     try:
         await action()
         await browser.settle()
-        return {"ok": True, "text": await browser.snapshot()}
+        try:
+            text = await browser.snapshot()
+        except Exception as exc:
+            if "context was destroyed" not in str(exc):
+                raise
+            # The page navigated while being read (a late redirect): read the new one.
+            await browser.page.wait_for_load_state("domcontentloaded", timeout=10000)
+            await browser.settle()
+            text = await browser.snapshot()
+        return {"ok": True, "text": text}
     except Exception as exc:
         # Playwright errors carry a long call log; the first line is what matters.
         return {"ok": False, "text": f"Error: {str(exc).splitlines()[0]}"}
@@ -253,6 +262,7 @@ async def mouse_click(body: Pointer):
         mouse = browser.page.mouse
         await mouse.move(x, y, steps=12)  # glide there, as a hand would
         await mouse.click(x, y, click_count=2 if body.double else 1, delay=60)
+        await asyncio.sleep(0.5)  # unlike an element click, a mouse click doesn't wait for the page it opens
     return await shown(await act(run))
 
 
