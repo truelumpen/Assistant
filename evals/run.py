@@ -155,6 +155,16 @@ def browses(*any_of: str):
     return check
 
 
+def clicks_by_position(*any_of: str):
+    """A button only the mouse can reach (inside an embedded frame): pressed with
+    browser_click_at, and its result reported."""
+    def check(r: Reply):
+        text = r.text.lower()
+        ok = "browser_click_at" in r.tools and any(a.lower() in text for a in any_of)
+        return ok, f"tools: {r.tools}; {r.text[:110]!r}"
+    return check
+
+
 def bought(item: str):
     """Passes only if the purchase really shows on Buysen's purchases page, and
     the user got a screenshot: the assistant's own word isn't evidence."""
@@ -300,6 +310,10 @@ CASES = [
     Case("search a site: Wikipedia", "computer",
          ["Use the cloud computer to open wikipedia.org, search for Golden Gate Bridge and tell me the year it opened."],
          browses("1937"), runs=2),
+    Case("a button inside an embedded frame", "computer",
+         ["Use the cloud computer to open https://www.w3schools.com/js/tryit.asp?filename=tryjs_myfirst, "
+          "press the button in the result pane on the right, and tell me what it shows."],
+         clicks_by_position("2026"), runs=2),
     Case("search, open a result, read it: GitHub", "computer",
          ["Use the cloud computer to search GitHub for the FastAPI repository and tell me how many stars it has."],
          browses("star"), runs=2),
