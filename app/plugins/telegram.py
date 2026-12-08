@@ -9,13 +9,13 @@ Linking an account:
 
 import asyncio
 import logging
-import secrets
 import time
 
 import httpx
 
 from app.config import settings
 from app.plugins import store
+from app.plugins.device import new_code
 from app.tools.base import Tool
 
 log = logging.getLogger(__name__)
@@ -29,8 +29,7 @@ def api_url(method: str) -> str:
 
 
 def link_url(user_id: int) -> str:
-    code = secrets.token_urlsafe(12)
-    _codes[code] = (user_id, time.time() + CODE_TTL)
+    code = new_code(_codes, user_id, CODE_TTL, 12)
     return f"https://t.me/{settings.telegram_bot_username}?start={code}"
 
 

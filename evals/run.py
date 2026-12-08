@@ -42,7 +42,6 @@ class Reply:
     steps: list[str]  # the step labels the user saw
     tools: list[str]  # the tools called, in order
     errors: list[str]
-    kept_images: int
     seconds: float
 
     @property
@@ -92,7 +91,6 @@ def chat(client, prompts: list[str]) -> Reply:
         steps=[e["label"] for e in events if e["type"] == "tool_start"],
         tools=[c["function"]["name"] for m in trace if m["role"] == "assistant" for c in m["tool_calls"]],
         errors=[e["message"] for e in events if e["type"] == "error"],
-        kept_images=sum(1 for e in events if e.get("keep")),
         seconds=time.time() - start,
     )
 
@@ -388,7 +386,6 @@ def run(groups: set[str]) -> str:
                 "VALUES (?, 'evals', 'evals@example.com', 'Alex', 1, ?)",
                 (USER_ID, TIMEZONE),
             )
-            user = dict(db.execute("SELECT * FROM users WHERE id = ?", (USER_ID,)).fetchone())
         # Fresh on every request: cases change the user's settings.
         app.dependency_overrides[current_user] = lambda: load_user(USER_ID)
         for case in cases:

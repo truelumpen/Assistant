@@ -14,6 +14,9 @@ RESULTS = 5
 PAGE_CHARS = 8_000  # enough to answer from, small enough to leave room in the context
 MAX_DOWNLOAD = 3_000_000  # bytes
 MAX_REDIRECTS = 5
+# IPv6 addresses that stand for IPv4 ones on networks with a NAT64 gateway:
+# 64:ff9b::7f00:1 is 127.0.0.1 there, yet counts as a global address.
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; AssistantBot/0.1)"}
 
 
@@ -45,7 +48,7 @@ async def public_address(host: str) -> str | None:
     except OSError:
         return None
     addresses = [ipaddress.ip_address(info[4][0]) for info in infos]
-    if not addresses or not all(a.is_global for a in addresses):
+    if not addresses or not all(a.is_global and a not in NAT64 for a in addresses):
         return None
     return str(addresses[0])
 

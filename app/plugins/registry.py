@@ -1,7 +1,7 @@
 """Every plugin, and which tools a given user's assistant may use right now.
 
 A plugin's status for a user is one of:
-- "unavailable": this server has no keys for it (e.g. no GitHub app set up), or it's unlisted
+- "unavailable": this server has no keys for it (e.g. no GitHub app set up)
 - "needs_connect": it needs an account and the user hasn't connected one
 - "ready": usable; its tools reach the model whenever the user has it switched on
 """
@@ -30,8 +30,6 @@ class Plugin:
     configured: Callable[[], bool] = lambda: True
     # A live status line for the card, once connected (e.g. "Bridge running").
     detail: Callable[[dict], str] | None = None
-    # Unlisted plugins don't show on the Plugins page and can't be used.
-    listed: Callable[[], bool] = lambda: True
     # Built-in plugins are part of the assistant: always on, not on the Plugins page.
     built_in: bool = False
     # The tool catalog (app/catalog.py): words in a request that call for this
@@ -183,7 +181,7 @@ PLUGINS: dict[str, Plugin] = {
 
 
 def status(plugin: Plugin, user: dict, saved: dict | None = None) -> str:
-    if not plugin.listed() or not plugin.configured():
+    if not plugin.configured():
         return "unavailable"
     if plugin.needs_account and not (saved and saved["connected"]):
         return "needs_connect"
@@ -201,7 +199,7 @@ def describe(user: dict) -> list[dict]:
     saved = store.states(user["id"])
     cards = []
     for p in PLUGINS.values():
-        if not p.listed() or p.built_in:
+        if p.built_in:
             continue
         state = status(p, user, saved.get(p.id))
         cards.append({
@@ -256,7 +254,10 @@ def groups_for(user: dict) -> dict[str, list[Tool]]:
             groups[p.id] = list(p.tools)
         elif state in ("ready", "needs_connect"):
             groups[p.id] = [switched_off_stand_in(p, t, state == "needs_connect") for t in p.tools]
-    if mcp := connectors.tools_for(user["id"]):
+    # A connector called "Web" with a tool "search" would be named web_search and
+    # take the built-in tool's place: its own tools never replace the assistant's.
+    own = {t.name for p in PLUGINS.values() for t in p.tools}
+    if mcp := [t for t in connectors.tools_for(user["id"]) if t.name not in own]:
         groups["connectors"] = mcp
     return groups
 

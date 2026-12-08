@@ -35,6 +35,9 @@ async def callback(request: Request):
     except OAuthError:
         return RedirectResponse("/login?error=1")
 
+    allowed = {e.strip().lower() for e in settings.allowed_emails.split(",") if e.strip()}
+    if allowed and token["userinfo"]["email"].lower() not in allowed:
+        return RedirectResponse("/login?error=1")
     request.session["user_id"] = sign_in(token["userinfo"])
     return RedirectResponse("/")
 

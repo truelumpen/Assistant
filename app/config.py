@@ -14,6 +14,8 @@ class Settings(BaseSettings):
 
     google_client_id: str = ""
     google_client_secret: str = ""
+    # Who may sign in: email addresses separated by commas. Empty: any Google account.
+    allowed_emails: str = ""
 
     ollama_url: str = "http://localhost:11434"
     model: str = "qwen3.5:9b"

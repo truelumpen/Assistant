@@ -109,6 +109,9 @@ def tools_for(user_id: int) -> list[Tool]:
 
 def _as_tool(connector: str, url: str, token: str | None, spec: dict) -> Tool:
     async def run(user: dict, **args) -> str:
+        # Checked on every call, not only when added: the name could point at a public
+        # address that day and at this server's own network today (DNS rebinding).
+        await check_url(url)
         async with open_client(url, token) as client:
             result = await client.call_tool(spec["name"], args)
         text = "\n".join(getattr(part, "text", f"[{type(part).__name__}]") for part in result.content)

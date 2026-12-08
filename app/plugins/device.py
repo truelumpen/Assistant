@@ -37,9 +37,19 @@ _codes: dict[str, tuple[int, float]] = {}  # pairing code -> (user id, expiry ti
 # ---------- Pairing ----------
 
 
+def new_code(codes: dict[str, tuple[int, float]], user_id: int, ttl: int, size: int) -> str:
+    """A one-time code for this user. Codes nobody used are dropped here once they
+    expire; otherwise each press of Connect would stay in memory until a restart."""
+    now = time.time()
+    for old in [c for c, (_, expires) in codes.items() if expires < now]:
+        del codes[old]
+    code = secrets.token_urlsafe(size)
+    codes[code] = (user_id, now + ttl)
+    return code
+
+
 def pair_command(user_id: int) -> str:
-    code = secrets.token_urlsafe(9)
-    _codes[code] = (user_id, time.time() + PAIR_TTL)
+    code = new_code(_codes, user_id, PAIR_TTL, 9)
     return (
         f"curl -fsSL {settings.base_url}/bridge.py -o assistant-bridge.py"
         f" && python3 assistant-bridge.py pair {code}"
@@ -96,7 +106,14 @@ async def next_job(user_id: int) -> dict | None:
     link = _links.setdefault(user_id, Link())
     link.last_seen = time.time()
     try:
-        return await asyncio.wait_for(link.jobs.get(), POLL_WAIT)
+        async with asyncio.timeout(POLL_WAIT):
+            while True:
+                job = await link.jobs.get()
+                # Nobody waits for its result any more: the tool call gave up (the bridge
+                # was away too long). Running a command minutes after it was approved,
+                # with its output going nowhere, is worse than not running it.
+                if job["id"] in link.results:
+                    return job
     except TimeoutError:
         return None
     finally:

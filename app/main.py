@@ -26,14 +26,16 @@ VERSION = hashlib.sha256(
 
 
 CSP = ("img-src 'self' data: blob: https://*.googleusercontent.com; "
-       "frame-src https://www.google.com; object-src 'none'; base-uri 'none'")
+       "frame-src https://www.google.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 
 
 def page(name: str) -> HTMLResponse:
     html = (STATIC / name).read_text().replace('"/static/', f'"/static/{VERSION}/')
     # Images only from here or Google profile pictures, so a reply can't load an
-    # address with private data in it (see messages.js); frames only Google Maps.
-    return HTMLResponse(html, headers={"Content-Security-Policy": CSP})
+    # address with private data in it (see messages.js); frames only Google Maps;
+    # and no other site may show these pages inside a frame of its own, where a
+    # click on "Allow" could be steered (clickjacking).
+    return HTMLResponse(html, headers={"Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff"})
 
 
 @asynccontextmanager
