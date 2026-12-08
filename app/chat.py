@@ -110,7 +110,9 @@ replying: dict[int, int] = {}  # user id -> replies streaming now
 USE_BROWSER = re.compile(r"cloud computer|\blog ?in\b|\bsign ?in\b|captcha", re.IGNORECASE)
 BROWSER_NOTE = (
     "\n\n(Note from the app, not the user: do this with the browser_ tools of your cloud computer, "
-    "not open_page. If the user must log in or solve a CAPTCHA, tell them to press Take over.)"
+    "not open_page. Never ask for a username or password: the user logs in, or solves a CAPTCHA, "
+    "themselves. When a login form or CAPTCHA is on screen, stop and reply: \"The page is open. "
+    "Press Take over, log in, then press Hand back and tell me to continue.\")"
 )
 
 
