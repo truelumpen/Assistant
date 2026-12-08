@@ -225,3 +225,13 @@ def test_notes_go_only_where_they_fit():
     assert note("How do I log in to my bank account?") == ""
     assert note("Remind me tomorrow to sign in to example.com") == ""
     assert note("How many Thor movies are there?") == LOOK_IT_UP
+
+
+def test_a_browsing_turn_offers_no_page_reading_tools(client, alice, fake_model, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "computer_manager_url", "http://manager")
+    chat = client.post("/api/chats").json()
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Use the cloud computer to check weather.gov"})
+    assert "browser_open" in fake_model.tool_names[-1] and "web_search" not in fake_model.tool_names[-1]
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "What's new in AI?"})
+    assert "web_search" in fake_model.tool_names[-1]

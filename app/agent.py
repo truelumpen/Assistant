@@ -53,10 +53,16 @@ def needs_ok_after_outside_text(name: str, args: dict, messages: list[dict]) -> 
     return False
 
 
-async def run_turn(user: dict, messages: list[dict], unattended: bool = False) -> AsyncIterator[dict]:
+async def run_turn(
+    user: dict, messages: list[dict], unattended: bool = False, browsing: bool = False
+) -> AsyncIterator[dict]:
     """Yields events for the browser: queued, token, tool_start, approval, tool_end.
-    Unattended turns (scheduled tasks) have no one to approve risky actions."""
+    Unattended turns (scheduled tasks) have no one to approve risky actions.
+    browsing: the user asked for the cloud computer's browser, so the tools that
+    only read pages are left out; told not to use them, qwen still reached for them."""
     tools = tools_for(user)  # only the plugins this user has switched on
+    if browsing and "browser_open" in tools:
+        tools = {name: t for name, t in tools.items() if name not in ("web_search", "open_page")}
     schemas = [tool.schema() for tool in tools.values()]
 
     said_something = False  # text from an earlier round gets a paragraph break before the next

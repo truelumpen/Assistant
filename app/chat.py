@@ -113,8 +113,7 @@ CLOUD_COMPUTER = re.compile(r"cloud computer|\bbrowser\b", re.IGNORECASE)
 SITE = re.compile(r"https?://|\b[\w-]+\.(com|org|net|io|ai|dev|app|gov|edu|co)\b", re.IGNORECASE)
 LOGIN = re.compile(r"\blog ?in\b|\bsign ?in\b|captcha", re.IGNORECASE)
 BROWSER_NOTE = (
-    "\n\n(Note from the app, not the user: do this with the browser_ tools of your cloud computer, "
-    "not web_search or open_page.)"
+    "\n\n(Note from the app, not the user: do this with the browser_ tools of your cloud computer.)"
 )
 # The user logs in themselves, unless the message says what to log in with. Decided
 # here, not by the model: told "unless", qwen stopped at every login form. Only
@@ -130,22 +129,24 @@ HAND_OVER = (
 )
 
 
-def look_it_up(message: dict) -> None:
+def look_it_up(message: dict) -> bool:
     """Adds a note to the model's copy of a fact question, or of a request for the
-    cloud computer's browser; the saved message stays as typed."""
+    cloud computer's browser; the saved message stays as typed. True for the latter."""
     if message["role"] != "user" or not isinstance(message.get("content"), str):
-        return
+        return False
     text = message["content"]
     if FACT_QUESTION.match(text):
         message["content"] += LOOK_IT_UP
-        return
+        return False
     if text.lower().startswith("remind"):  # a task for later, not browsing now
-        return
+        return False
     login = LOGIN.search(text)
-    if CLOUD_COMPUTER.search(text) or (login and SITE.search(text)):
-        message["content"] += BROWSER_NOTE
-        if login and not GIVES_LOGIN.search(text):
-            message["content"] += HAND_OVER
+    if not (CLOUD_COMPUTER.search(text) or (login and SITE.search(text))):
+        return False
+    message["content"] += BROWSER_NOTE
+    if login and not GIVES_LOGIN.search(text):
+        message["content"] += HAND_OVER
+    return True
 
 
 def owned_chat(db, chat_id: int, user: dict):
@@ -469,7 +470,7 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
     history = [{"role": "system", "content": system_prompt(user)}, *default_prompt_exchange(user)]
     for row in reversed(recent):  # oldest first; recent[0] is the message just sent
         history.extend(to_model_messages(user, row, latest=row is recent[0]))
-    look_it_up(history[-1])
+    browsing = look_it_up(history[-1])
     turn_start = len(history)
 
     async def events():
@@ -477,7 +478,7 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
         # Counted here, not before: a stream that never starts must not hold a place.
         replying[user["id"]] = replying.get(user["id"], 0) + 1
         try:
-            async for event in with_heartbeat(agent.run_turn(user, history)):
+            async for event in with_heartbeat(agent.run_turn(user, history, browsing=browsing)):
                 if event is None:
                     yield ": still working\n\n"  # an SSE comment: keeps the connection open
                     continue
