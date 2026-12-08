@@ -78,6 +78,7 @@ def launch(user_id: int) -> None:
         },
         volumes={volume(user_id): {"bind": "/home/sandbox", "mode": "rw"}},
         user="sandbox",
+        init=True,                          # reaps what a stopped command leaves behind (zombies count as pids)
         read_only=True,                     # the system files can't be changed...
         tmpfs={"/tmp": "size=256m"},        # ...only /tmp and the user's home
         shm_size="512m",                    # Chromium needs shared memory

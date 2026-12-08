@@ -13,6 +13,7 @@ import base64
 import json
 import os
 import secrets
+import signal
 from pathlib import Path
 from contextlib import asynccontextmanager
 
@@ -28,6 +29,7 @@ VIEWPORT = {"width": 1280, "height": 800}
 TIMEZONE = os.environ.get("BROWSER_TIMEZONE", "America/Chicago")
 TEXT_CHARS = 3_000
 SHELL_CHARS = 8_000
+CACHE_BYTES = 50 * 1024 * 1024
 
 # Marks every visible, interactive element with a number and describes it in one line.
 # Embedded frames big enough to hold something to use (not tracking pixels or hidden ads).
@@ -75,6 +77,8 @@ class Browser:
         self.frame: bytes | None = None  # newest screencast frame (JPEG)
         self.version = 0
         self.changed = asyncio.Condition()
+        self.crashed = False    # the tab's process died (usually out of memory)
+        self.replacing = False  # a new tab being opened is ours, not a site's popup
 
     async def start(self):
         self.playwright = await async_playwright().start()
@@ -87,7 +91,9 @@ class Browser:
             headless=True,
             viewport=VIEWPORT,
             proxy={"server": PROXY} if PROXY else None,
-            args=["--disable-blink-features=AutomationControlled"],
+            # The cache is capped: the profile is kept between sessions, and without a
+            # limit every page ever visited would stay on the server's disk.
+            args=["--disable-blink-features=AutomationControlled", f"--disk-cache-size={CACHE_BYTES}"],
             locale="en-US",
             timezone_id=TIMEZONE,
         )
@@ -104,9 +110,35 @@ class Browser:
                 PROFILE, **options, user_agent=agent.replace("HeadlessChrome", "Chrome"))
         self.page = self.context.pages[0] if self.context.pages else await self.context.new_page()
         # Links that open a new tab open in this one instead: there's only one view.
-        self.context.on("page", self._adopt_popup)
-        self.page.on("dialog", self._on_dialog)
+        self.context.on("page", self._on_page)
+        self._watch(self.page)
         await self._start_screencast()
+
+    def _watch(self, page):
+        page.on("dialog", self._on_dialog)
+        page.on("crash", lambda _: setattr(self, "crashed", True))
+
+    def _on_page(self, page):
+        # Not a coroutine on purpose: this must be decided the moment the tab appears.
+        if not self.replacing:
+            asyncio.ensure_future(self._adopt_popup(page))
+
+    async def revive(self):
+        """A tab that crashed, or that a page closed itself, is replaced by a new one.
+        Before this, every later action failed until the user reset the computer."""
+        if not (self.crashed or self.page.is_closed() or await self._dead()):
+            return
+        old, self.replacing = self.page, True
+        try:
+            self.page = await self.context.new_page()
+        finally:
+            self.replacing = False
+        self.crashed = False
+        self._watch(self.page)
+        await self._start_screencast()
+        if not old.is_closed():
+            # Not awaited: closing a dead tab can take forever, and nothing depends on it.
+            asyncio.ensure_future(old.close())
 
     async def _on_dialog(self, dialog):
         """Unanswered, Playwright cancels every dialog. For "Leave this page?" that
@@ -119,11 +151,25 @@ class Browser:
         else:
             await dialog.dismiss()
 
+    async def _dead(self) -> bool:
+        """Asks the tab for the simplest thing it can do. A crashed tab doesn't always
+        say so: its navigations just fail with ERR_ABORTED, one after another."""
+        try:
+            await asyncio.wait_for(self.page.evaluate("1"), 5)
+        except TimeoutError:
+            return False  # busy, not dead: a page deep in its own script still gets its turn
+        except Exception as exc:
+            return "crash" in str(exc).lower() or "closed" in str(exc).lower()
+        return False
+
     async def _adopt_popup(self, popup):
-        await popup.wait_for_load_state()
-        url = popup.url
-        await popup.close()
-        await self.page.goto(url)
+        try:
+            await popup.wait_for_load_state()
+            url = popup.url
+            await popup.close()
+            await self.page.goto(url)
+        except Exception as exc:  # the popup closed itself, or its page wouldn't load
+            print(f"popup not adopted: {str(exc).splitlines()[0]}", flush=True)
 
     async def _start_screencast(self):
         """Chromium pushes a JPEG whenever the page changes; we keep the newest."""
@@ -227,6 +273,7 @@ class Scroll(BaseModel):
 async def act(action) -> dict:
     """Runs one browser action, then reports the page as it looks afterwards."""
     try:
+        await browser.revive()
         await action()
         await browser.settle()
         try:
@@ -252,6 +299,7 @@ async def open_url(body: Open):
 
 @app.get("/browser/snapshot")
 async def snapshot():
+    await browser.revive()
     return {"ok": True, "text": await browser.snapshot()}
 
 
@@ -304,6 +352,7 @@ async def keys(body: Keys):
 @app.get("/browser/screenshot")
 async def screenshot():
     """What the browser shows right now, as a JPEG: for the user, and for the model to look at."""
+    await browser.revive()
     image = await browser.page.screenshot(type="jpeg", quality=75)
     return {"ok": True, "text": f"URL: {browser.page.url}", "image": base64.b64encode(image).decode()}
 
@@ -359,11 +408,18 @@ async def shell(body: Command):
     proc = await asyncio.create_subprocess_exec(
         "bash", "-lc", body.command,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, cwd="/home/sandbox",
+        start_new_session=True,  # its own process group, so a timeout can stop all of it
     )
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=min(body.timeout, 300))
     except TimeoutError:
-        proc.kill()
+        # The whole group, not only bash: whatever it started (a server, a download)
+        # would otherwise run on, holding memory until the computer is reset.
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        await proc.wait()
         return {"exit_code": None, "output": f"Stopped after {body.timeout}s without finishing."}
     text = out.decode("utf-8", errors="replace")
     if len(text) > SHELL_CHARS:
@@ -402,6 +458,7 @@ class Input(BaseModel):
 @app.post("/input")
 async def user_input(body: Input):
     """The user taking over: their clicks and keys go to the same tab the agent uses."""
+    await browser.revive()
     mouse, keyboard = browser.page.mouse, browser.page.keyboard
     if body.kind == "click":
         # Glide there, then click: a pointer that jumps straight onto a CAPTCHA's
