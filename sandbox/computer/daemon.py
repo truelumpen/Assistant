@@ -73,7 +73,6 @@ class Browser:
 
     def __init__(self):
         self.frame: bytes | None = None  # newest screencast frame (JPEG)
-        self.opening = False  # fresh_page is opening a tab
         self.version = 0
         self.changed = asyncio.Condition()
 
@@ -120,25 +119,7 @@ class Browser:
         else:
             await dialog.dismiss()
 
-    async def fresh_page(self):
-        """Swaps the tab for a new one. Some pages cancel every navigation away from
-        them (seen through the proxy after one click on w3schools' tryit editor):
-        browser_open then failed with ERR_ABORTED until the computer was reset."""
-        print("Leaving a page that cancels navigations, in a fresh tab", flush=True)
-        old = self.page
-        self.opening = True  # this new tab isn't a popup to adopt
-        try:
-            self.page = await self.context.new_page()
-        finally:
-            self.opening = False
-        self.page.on("dialog", self._on_dialog)
-        await self._start_screencast()  # the live view follows the new tab
-        # Not awaited: a page stuck like that can hang its own close.
-        asyncio.create_task(asyncio.wait_for(old.close(run_before_unload=False), 30))
-
     async def _adopt_popup(self, popup):
-        if self.opening:
-            return
         await popup.wait_for_load_state()
         url = popup.url
         await popup.close()
@@ -266,16 +247,7 @@ async def act(action) -> dict:
 @app.post("/browser/open")
 async def open_url(body: Open):
     url = body.url if "://" in body.url else f"https://{body.url}"
-
-    async def run():
-        try:
-            await browser.page.goto(url, timeout=30000)
-        except Exception as exc:
-            if "ERR_ABORTED" not in str(exc):
-                raise
-            await browser.fresh_page()  # the page wouldn't let go: leave it in a new tab
-            await browser.page.goto(url, timeout=30000)
-    return await act(run)
+    return await act(lambda: browser.page.goto(url, timeout=30000))
 
 
 @app.get("/browser/snapshot")

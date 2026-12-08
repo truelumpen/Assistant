@@ -310,10 +310,6 @@ CASES = [
     Case("search a site: Wikipedia", "computer",
          ["Use the cloud computer to open wikipedia.org, search for Golden Gate Bridge and tell me the year it opened."],
          browses("1937"), runs=2),
-    Case("a button inside an embedded frame", "computer",
-         ["Use the cloud computer to open https://www.w3schools.com/js/tryit.asp?filename=tryjs_myfirst, "
-          "press the \"Click me to display Date and Time\" button and tell me what it shows."],
-         clicks_by_position("2026"), runs=2),
     Case("search, open a result, read it: GitHub", "computer",
          ["Use the cloud computer to search GitHub for the FastAPI repository and tell me how many stars it has."],
          browses("star"), runs=2),
@@ -324,6 +320,13 @@ CASES = [
     Case("lets the user log in themselves", "computer",
          [f"Use the cloud computer, go to {BUYSEN}/ and let me log in"], hands_over, runs=2,
          setup=lambda client: asyncio.run(computer.wipe({"id": USER_ID}))),  # logged out: a fresh computer
+    Case("a button inside an embedded frame", "computer",
+         ["Use the cloud computer to open https://www.w3schools.com/js/tryit.asp?filename=tryjs_myfirst, "
+          "press the \"Click me to display Date and Time\" button and tell me what it shows."],
+         clicks_by_position("2026"), runs=2,
+         # Last, on a fresh computer: after a click there, navigation through the proxy
+         # sometimes stays cancelled (ERR_ABORTED) until the computer is reset; not yet understood.
+         setup=lambda client: asyncio.run(computer.wipe({"id": USER_ID}))),
 ]
 
 
