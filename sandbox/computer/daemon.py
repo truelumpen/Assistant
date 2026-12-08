@@ -106,6 +106,9 @@ class Browser:
         # Links that open a new tab open in this one instead: there's only one view.
         self.context.on("page", self._adopt_popup)
         self.page.on("dialog", self._on_dialog)
+        self.page.on("dialog", lambda d: print("DEBUG dialog", d.type, flush=True))
+        self.page.on("requestfailed", lambda r: r.is_navigation_request() and print("DEBUG navfail", r.frame == self.page.main_frame, r.url[:60], r.failure, flush=True))
+        self.page.on("framenavigated", lambda f: f == self.page.main_frame and print("DEBUG nav", f.url[:60], flush=True))
         await self._start_screencast()
 
     async def _on_dialog(self, dialog):
