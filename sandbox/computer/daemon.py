@@ -73,6 +73,7 @@ class Browser:
 
     def __init__(self):
         self.frame: bytes | None = None  # newest screencast frame (JPEG)
+        self.opening = False  # fresh_page is opening a tab
         self.version = 0
         self.changed = asyncio.Condition()
 
@@ -106,9 +107,6 @@ class Browser:
         # Links that open a new tab open in this one instead: there's only one view.
         self.context.on("page", self._adopt_popup)
         self.page.on("dialog", self._on_dialog)
-        self.page.on("dialog", lambda d: print("DEBUG dialog", d.type, flush=True))
-        self.page.on("requestfailed", lambda r: r.is_navigation_request() and print("DEBUG navfail", r.frame == self.page.main_frame, r.url[:60], r.failure, flush=True))
-        self.page.on("framenavigated", lambda f: f == self.page.main_frame and print("DEBUG nav", f.url[:60], flush=True))
         await self._start_screencast()
 
     async def _on_dialog(self, dialog):
@@ -122,7 +120,23 @@ class Browser:
         else:
             await dialog.dismiss()
 
+    async def fresh_page(self):
+        """Swaps the tab for a new one. Some pages cancel every navigation away from
+        them (seen through the proxy after one click on w3schools' tryit editor):
+        browser_open then failed with ERR_ABORTED until the computer was reset."""
+        old = self.page
+        self.opening = True  # this new tab isn't a popup to adopt
+        try:
+            self.page = await self.context.new_page()
+        finally:
+            self.opening = False
+        self.page.on("dialog", self._on_dialog)
+        await old.close(run_before_unload=False)
+        await self._start_screencast()  # the live view follows the new tab
+
     async def _adopt_popup(self, popup):
+        if self.opening:
+            return
         await popup.wait_for_load_state()
         url = popup.url
         await popup.close()
@@ -250,7 +264,16 @@ async def act(action) -> dict:
 @app.post("/browser/open")
 async def open_url(body: Open):
     url = body.url if "://" in body.url else f"https://{body.url}"
-    return await act(lambda: browser.page.goto(url, timeout=30000))
+
+    async def run():
+        try:
+            await browser.page.goto(url, timeout=30000)
+        except Exception as exc:
+            if "ERR_ABORTED" not in str(exc):
+                raise
+            await browser.fresh_page()  # the page wouldn't let go: leave it in a new tab
+            await browser.page.goto(url, timeout=30000)
+    return await act(run)
 
 
 @app.get("/browser/snapshot")
