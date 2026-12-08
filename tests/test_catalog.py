@@ -57,7 +57,7 @@ def test_loaded_plugins_bring_their_guides_into_the_system_prompt(everything_on)
     catalog.add_guides(messages, catalog.Toolbox({"id": 1}, messages))
     prompt = messages[0]["content"]
     assert "browser_ tools of your cloud computer" in prompt and "use schedule_task" not in prompt
-    assert "load it with use_tools" in prompt and catalog.GUIDES not in prompt
+    assert "load with use_tools when a task needs them: tasks (reminders" in prompt and catalog.GUIDES not in prompt
 
 
 def test_fewer_tools_reach_the_model_for_a_plain_question(everything_on):

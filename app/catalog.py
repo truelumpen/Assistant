@@ -107,7 +107,10 @@ def add_guides(messages: list[dict], toolbox: Toolbox) -> None:
     """Puts the loaded plugins' how-to lines into the system prompt."""
     if messages and messages[0]["role"] == "system" and GUIDES in messages[0]["content"]:
         guides = toolbox.guides()
-        if toolbox.unloaded():
-            guides += "\n- If you need a tool you don't have, load it with use_tools."
+        if rest := toolbox.unloaded():
+            # Listed here too: in the tool's description alone, qwen web-searched "Show me
+            # Navy Pier" instead of loading Maps (0/3).
+            guides += "\n- More tools load with use_tools when a task needs them: " + "; ".join(
+                f"{g} ({PLUGINS[g].use_when})" for g in rest if g in PLUGINS) + "."
         guides = guides.strip("\n")
         messages[0]["content"] = messages[0]["content"].replace(GUIDES + "\n", guides + "\n" if guides else "")
