@@ -105,7 +105,19 @@ class Browser:
         self.page = self.context.pages[0] if self.context.pages else await self.context.new_page()
         # Links that open a new tab open in this one instead: there's only one view.
         self.context.on("page", self._adopt_popup)
+        self.page.on("dialog", self._on_dialog)
         await self._start_screencast()
+
+    async def _on_dialog(self, dialog):
+        """Unanswered, Playwright cancels every dialog. For "Leave this page?" that
+        means staying: after one click on such a page, every later browser_open
+        failed with ERR_ABORTED. Leaving and alerts are accepted; a confirm or a
+        prompt is still cancelled, so the browser never agrees to "Delete this?"
+        on its own."""
+        if dialog.type in ("beforeunload", "alert"):
+            await dialog.accept()
+        else:
+            await dialog.dismiss()
 
     async def _adopt_popup(self, popup):
         await popup.wait_for_load_state()
