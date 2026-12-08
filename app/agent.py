@@ -5,15 +5,16 @@ results, maybe opens a page, then writes its answer. Each round is one call
 to the model; tool results are fed back in as "tool" messages.
 """
 
+import hashlib
 import json
 import logging
+import re
 from collections.abc import AsyncIterator
 
 import httpx
 
-from app import approvals, llm
+from app import approvals, catalog, llm
 from app.config import settings
-from app.plugins.registry import tools_for
 from app.tools.base import Seen, Shown, Tool
 
 log = logging.getLogger(__name__)
@@ -23,7 +24,6 @@ RETRY_NOTE = (
     "(Note from the app, not the user: your last tool call was malformed XML, so it did not run. "
     "Make the call again, closing each parameter exactly once. Don't repeat what you already said.)"
 )
-MAX_ROUNDS = 12  # browsing takes many small steps; this still stops a model looping forever
 
 # ---------- Prompt injection ----------
 # Text from outside (a web page, an email, a file) can carry instructions, and
@@ -35,7 +35,7 @@ MAX_ROUNDS = 12  # browsing takes many small steps; this still stops a model loo
 # - running a command, or saving to memory or the schedule, where an injected
 #   instruction would outlive this turn.
 # These tools only bring in what the user gave or the app made: they don't taint.
-TRUSTED_RESULTS = {"remember", "forget", "schedule_task", "list_tasks", "cancel_task", "show_map",
+TRUSTED_RESULTS = {"use_tools", "remember", "forget", "schedule_task", "list_tasks", "cancel_task", "show_map",
                    "telegram_send"}
 NEW_LINK = {"open_page", "browser_open"}
 OWN_WORDS = {"browser_type", "browser_press"}
@@ -62,20 +62,26 @@ async def run_turn(
     Unattended turns (scheduled tasks) have no one to approve risky actions.
     browsing: the user asked for the cloud computer's browser, so the tools that
     only read pages are left out; told not to use them, qwen still reached for them."""
-    tools = tools_for(user)  # only the plugins this user has switched on
-    if browsing and "browser_open" in tools:
-        tools = {name: t for name, t in tools.items() if name not in ("web_search", "open_page")}
-    schemas = [tool.schema() for tool in tools.values()]
-
+    toolbox = catalog.Toolbox(user, messages, browsing)
+    catalog.add_guides(messages, toolbox)
+    meter = Meter()
     said_something = False  # text from an earlier round gets a paragraph break before the next
     # Outside text has come in, this turn or earlier in the chat (see ASK_WHEN_TAINTED).
     tainted = any(m["role"] == "tool" and m.get("tool_name") not in TRUSTED_RESULTS for m in messages)
-    for _ in range(MAX_ROUNDS):
+    turn_start = len(messages)
+    nudges, refused, results = 0, 0, {}  # results: call -> fingerprints of what it returned
+    for round_no in range(MAX_ROUNDS + 1):
+        wrap_up = round_no == MAX_ROUNDS or refused >= REFUSALS
+        if wrap_up:
+            # Out of steps, or stuck: no tools this round, only a report of where things stand.
+            messages.append({"role": "user", "content": WRAP_UP})
+        tools = {} if wrap_up else toolbox.tools()
+        schemas = [tool.schema() for tool in tools.values()]
         for attempt in range(1, ATTEMPTS + 1):
-            text, calls = "", []
+            text, calls, end = "", [], {}
             if llm.gate.must_wait():
                 yield {"type": "queued"}
-            collect_garbage(messages, schemas)
+            sent = collect_garbage(messages, schemas, meter)
             try:
                 # The GPU slot is held only while the model generates, never while a tool
                 # runs or an approval waits, so one slow user can't block everyone else.
@@ -86,8 +92,10 @@ async def run_turn(
                                 yield {"type": "token", "text": "\n\n"}
                             text += value
                             yield {"type": "token", "text": value}
-                        else:
+                        elif kind == "tool_call":
                             calls.append(value)
+                        else:
+                            end = value
                 break
             except llm.ModelOutputError as exc:
                 # A garbled tool call. Ask again; if words already reached the user,
@@ -104,6 +112,14 @@ async def run_turn(
                     # Nothing said yet. The same prompt gives the same broken call
                     # (qwen adds a stray </parameter>), so it needs the note too.
                     messages.append({"role": "user", "content": RETRY_NOTE})
+        meter.learn(sent, end.get("prompt_tokens"))
+
+        if wrap_up:
+            # Calls made anyway are not run. Words are what this round is for.
+            messages.append({"role": "assistant", "content": text})
+            if not text:
+                yield {"type": "token", "text": ("\n\n" if said_something else "") + STOPPED}
+            return
 
         said_something = said_something or bool(text)
         # Ollama wants each call wrapped as {"function": {...}}. Without the wrapper
@@ -111,32 +127,106 @@ async def run_turn(
         # copies that: a call with an empty name, which Ollama can't parse.
         messages.append({"role": "assistant", "content": text, "tool_calls": [{"function": c} for c in calls]})
         if not calls:
-            return
+            if nudges >= NUDGES or not stalled(text, end.get("reason"), messages[turn_start:]):
+                return
+            # It said what it would do next, then stopped (or ran out of room) without
+            # doing it. Most often in long browsing turns; the user had to say "go on".
+            nudges += 1
+            log.info("Nudging a stalled reply (%s)", end.get("reason"))
+            messages.append({"role": "user", "content": NUDGE})
+            continue
 
         for call in calls:
             name, args = call["name"], call.get("arguments") or {}
+            key = json.dumps([name, args], sort_keys=True)
+            if going_round(results.get(key, [])):
+                # The same call already gave the same result twice: a third won't differ.
+                refused += 1
+                messages.append({"role": "tool", "tool_name": name, "content": LOOP_NOTE})
+                continue
             result = {}
             careful = (tainted and needs_ok_after_outside_text(name, args, messages)) \
                 or (unattended and name == "schedule_task")  # a task mustn't keep rescheduling itself
-            async for event in run_tool(user, tools.get(name), name, args, unattended, careful):
+            tool = tools.get(name) or toolbox.find(name)
+            async for event in run_tool(user, tool, name, args, unattended, careful):
                 if event["type"] == "result":
                     result = event
                 else:
                     yield event
-            tainted = tainted or (name in tools and name not in TRUSTED_RESULTS)
+            results.setdefault(key, []).append(fingerprint(result))
+            tainted = tainted or (tool is not None and name not in TRUSTED_RESULTS)
             message = {"role": "tool", "tool_name": name, "content": result["text"]}
             if result.get("images"):
                 message["images"] = result["images"]
             messages.append(message)
 
-    yield {"type": "token", "text": "\n\n_Stopped: that took too many steps._"}
+
+# ---------- Keeping a long task going ----------
+
+# Above this many rounds a task is more likely stuck than progressing. The last
+# round has no tools: the model says what's done and what's left.
+MAX_ROUNDS = 30
+NUDGES = 2     # times a reply that stopped mid-task is told to go on
+REFUSALS = 3   # repeated calls refused before the turn is wrapped up
+NUDGE = (
+    "(Note from the app, not the user: you said what you'd do next but didn't call a tool, so nothing "
+    "happened. Call the tool now. If the task is finished, give your final answer instead.)"
+)
+LOOP_NOTE = (
+    "Not run: you made this exact call twice already and got the same result both times. Try something "
+    "different (another tool, another element, a screenshot), or tell the user what's stopping you."
+)
+WRAP_UP = (
+    "(Note from the app, not the user: that's the limit of steps for this message. Don't call tools. "
+    "In two or three sentences, tell the user what's done and what's left; they can say continue.)"
+)
+STOPPED = "_Stopped: this was going round in circles. Tell me how to go on, or say continue._"
+# The end of a reply that announces a next step: "Let me click on option 3:".
+ANNOUNCES = re.compile(
+    r"(\b(let me|let's|i'll|i will|i'm going to|i am going to|i need to|now i|next,? i)\b[^.!?\n]*[.:]?|:)\s*$",
+    re.IGNORECASE,
+)
+
+
+def stalled(text: str, reason: str | None, turn: list[dict]) -> bool:
+    """Whether a reply without tool calls stopped before the task was done."""
+    if reason == "length":
+        return True  # cut off by the context window, not finished
+    if not any(m["role"] == "tool" for m in turn):
+        return False  # a plain answer, or a question before any work
+    last = text.strip().splitlines()[-1] if text.strip() else ""
+    return not last or bool(ANNOUNCES.search(last[-200:]))
+
+
+def fingerprint(result: dict) -> str:
+    return hashlib.sha1((result.get("text", "") + "".join(result.get("images") or [])).encode()).hexdigest()
+
+
+def going_round(fingerprints: list[str]) -> bool:
+    return len(fingerprints) >= 2 and fingerprints[-1] == fingerprints[-2]
 
 
 # ---------- Garbage collection: what the model reads before each round ----------
 
+# Measured on qwen3.5:9b (evals/context.md): past this many prompt tokens it more
+# often stops mid-task. The window itself (num_ctx) is larger, for the reply.
+CONTEXT_BUDGET = 12000
 IMAGE_TOKENS = 1300  # about what qwen's vision encoder makes of one 1280x800 screenshot
-REPLY_ROOM = 2048    # left free in the context window for the reply itself
+REPLY_ROOM = 4096    # left free in the window for the reply: quiz reasoning ran to ~1,000 tokens
 PAGE_STUB = "\n(older view of the page removed; browser_read shows it now)"
+KEEP_ROUNDS = 4      # this many latest rounds of a task keep their tool results whole
+
+
+class Meter:
+    """Turns the rough estimate below into real tokens: after each round, Ollama
+    says what the prompt actually cost, and the next estimate is scaled to match."""
+
+    def __init__(self):
+        self.scale = 1.0
+
+    def learn(self, estimate: int, actual: int | None) -> None:
+        if actual and estimate:
+            self.scale = min(2.0, max(0.7, actual / estimate))
 
 
 def tokens(message: dict) -> int:
@@ -145,15 +235,20 @@ def tokens(message: dict) -> int:
     return text // 3 + IMAGE_TOKENS * len(message.get("images") or [])
 
 
-def collect_garbage(messages: list[dict], schemas: list[dict]) -> None:
-    """Frees what the model no longer needs, then makes the rest fit its context.
+def collect_garbage(messages: list[dict], schemas: list[dict], meter: Meter | None = None) -> int:
+    """Frees what the model no longer needs, then makes the rest fit the budget.
+    Returns the estimated prompt size, for the meter.
 
     1. Screenshots it has already acted on: a page changes with each action, so an
        image older than the model's latest call only misleads (and costs ~1300 tokens).
     2. Older views of pages: only the newest page in full; earlier ones keep their URL.
-    3. If it still doesn't fit: the oldest exchanges of the chat, whole, then the
-       longest tool results of this reply cut short. Before this, an overflowing
-       chat lost its start silently, system prompt included."""
+    If it's still over the budget, in this order, until it fits:
+    3. Earlier replies' steps shrink to their first line; their words stay.
+    4. The oldest exchanges of the chat go, whole (never the system prompt or pinned ones).
+    5. This task's older steps shrink to a line, keeping the latest KEEP_ROUNDS whole.
+    6. The longest results left are cut short.
+    7. This task's oldest steps go, leaving a note that they happened."""
+    scale = meter.scale if meter else 1.0
     last_call = max((i for i, m in enumerate(messages) if m["role"] == "assistant"), default=-1)
     newest_image = max((i for i, m in enumerate(messages) if m["role"] == "tool" and m.get("images")), default=-1)
     newest_page = max(
@@ -169,12 +264,25 @@ def collect_garbage(messages: list[dict], schemas: list[dict]) -> None:
             del m["images"]
             m["content"] += "\n(screenshot removed: take a new one before clicking by position)"
 
-    budget = settings.num_ctx - REPLY_ROOM - len(json.dumps(schemas)) // 3
+    budget = min(CONTEXT_BUDGET, settings.num_ctx - REPLY_ROOM)
+    tool_tokens = len(json.dumps(schemas)) // 3 if schemas else 0
+
+    def size() -> int:
+        return int((sum(map(tokens, messages)) + tool_tokens) * scale)
+
+    def fits() -> bool:
+        return size() <= budget
+
     newest_user = max(
-        (i for i, m in enumerate(messages) if m["role"] == "user" and m["content"] != RETRY_NOTE), default=0
+        (i for i, m in enumerate(messages) if m["role"] == "user" and not is_note(m)), default=0
     )
-    while sum(map(tokens, messages)) > budget:
-        # The oldest message that is neither the system prompt, pinned, nor this request's own.
+    # 3. Earlier replies' steps.
+    for m in messages[:newest_user]:
+        if fits():
+            break
+        shorten(m, 150)
+    # 4. The oldest exchanges.
+    while not fits():
         old = next((i for i, m in enumerate(messages[:newest_user]) if m["role"] != "system" and not m.get("pinned")), None)
         if old is None:
             break
@@ -184,11 +292,58 @@ def collect_garbage(messages: list[dict], schemas: list[dict]) -> None:
         while old < newest_user and messages[old]["role"] != "user" and not messages[old].get("pinned"):
             del messages[old]
             newest_user -= 1
-    while sum(map(tokens, messages)) > budget:
+    # 5. This task's older steps.
+    calls = [i for i, m in enumerate(messages) if i > newest_user and m["role"] == "assistant"]
+    older = calls[-KEEP_ROUNDS] if len(calls) > KEEP_ROUNDS else newest_user + 1
+    for m in messages[newest_user + 1:older]:
+        if fits():
+            break
+        shorten(m, 200)
+    # 6. The longest results.
+    while not fits():
         longest = max(messages[newest_user:], key=lambda m: len(m["content"]) if m["role"] == "tool" else 0)
-        if longest["role"] != "tool" or len(longest["content"]) <= 600:
-            break  # nothing left to free; Ollama will cut what's over
-        longest["content"] = longest["content"][:600] + "\n[shortened to fit; read it again for the rest]"
+        if longest["role"] != "tool" or len(longest["content"]) <= CUT + len(CUT_NOTE):
+            break
+        longest["content"] = longest["content"][:CUT] + CUT_NOTE
+    # 7. This task's oldest steps, whole rounds, leaving a note.
+    dropped = 0
+    while not fits() and sum(m["role"] == "assistant" for m in messages[newest_user + 1:]) > 2:
+        first = newest_user + 1
+        if messages[first].get("dropped"):
+            first += 1  # the note itself stays
+        del messages[first]  # the call, then its results
+        while first < len(messages) and messages[first]["role"] == "tool":
+            del messages[first]
+        dropped += 1
+    if dropped:
+        note = messages[newest_user + 1] if messages[newest_user + 1].get("dropped") else None
+        if note is None:
+            note = {"role": "user", "content": "", "dropped": 0}
+            messages.insert(newest_user + 1, note)
+        note["dropped"] += dropped
+        note["content"] = DROPPED.format(note["dropped"])
+    return sum(map(tokens, messages)) + tool_tokens  # unscaled: the meter compares it with the real count
+
+
+CUT = 600
+CUT_NOTE = "\n[shortened to fit; read it again for the rest]"
+DROPPED = "(Note from the app: {} earlier steps of this task were removed to save space. Don't redo them.)"
+
+
+def is_note(message: dict) -> bool:
+    return message["role"] == "user" and message["content"].startswith("(Note from the app")
+
+
+def shorten(message: dict, chars: int) -> None:
+    """A step cut down to what says what happened: a tool result's start, the end of
+    the model's words (where it says what it does next)."""
+    text = message.get("content") or ""
+    if len(text) <= chars or message["role"] not in ("tool", "assistant") or message.get("pinned"):
+        return
+    if message["role"] == "tool":
+        message["content"] = text[:chars] + " […]"
+    elif message.get("tool_calls"):
+        message["content"] = "[…] " + text[-chars:]
 
 
 UNATTENDED = (

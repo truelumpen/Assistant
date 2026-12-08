@@ -30,7 +30,7 @@ def risky_tool(monkeypatch):
         label=lambda args: f"Deleting {args['target']}",
         risky=True,
     )
-    monkeypatch.setattr(agent, "tools_for", lambda user: {tool.name: tool})
+    monkeypatch.setattr(agent.catalog, "groups_for", lambda user: {"test": list({tool.name: tool}.values())})
     return ran
 
 
@@ -80,14 +80,58 @@ def test_unknown_tool_is_reported_to_the_model(client, alice, fake_model):
     assert "no tool called launch_rocket" in fake_model.seen[1][-1]["content"]
 
 
-def test_endless_tool_loop_is_cut_off(client, alice, fake_model):
+def test_a_call_repeated_with_the_same_result_is_refused_then_wrapped_up(client, alice, fake_model):
     fake_model.rounds = [[{"name": "web_search_missing", "arguments": {}}]] * agent.MAX_ROUNDS
     chat = client.post("/api/chats").json()
 
     events = read_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Loop"}))
 
-    assert len(fake_model.seen) == agent.MAX_ROUNDS
-    assert "too many steps" in events[-2]["text"]
+    # Twice it runs and fails the same way; the next three are refused; then a round without tools.
+    assert len(fake_model.seen) == 6
+    assert fake_model.seen[3][-1]["content"] == agent.LOOP_NOTE
+    assert fake_model.tool_names[-1] == [] and fake_model.seen[-1][-1]["content"] == agent.WRAP_UP
+    assert "going round in circles" in events[-2]["text"]
+
+
+def test_a_long_task_ends_with_a_report_not_a_cut(client, alice, fake_model, monkeypatch):
+    monkeypatch.setattr(agent, "MAX_ROUNDS", 3)
+    fake_model.rounds = [[{"name": "remember", "arguments": {"fact": f"fact {i}"}}] for i in range(3)]
+    fake_model.rounds.append(["Saved three facts; two left."])
+    chat = client.post("/api/chats").json()
+
+    events = read_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Save these"}))
+
+    assert fake_model.tool_names[-1] == []
+    assert events[-2]["text"] == "Saved three facts; two left."
+
+
+@pytest.mark.parametrize("words, nudged", [
+    ("I'll click on option 3 to deselect it:", True),
+    ("Now let me click the Continue button.", True),
+    ("The quiz is done: you scored 5/5.", False),
+])
+def test_a_reply_that_stops_after_announcing_a_step_is_nudged(client, alice, fake_model, words, nudged):
+    fake_model.rounds = [
+        [{"name": "remember", "arguments": {"fact": "x"}}],
+        [words],
+        ["Finished."],
+    ]
+    chat = client.post("/api/chats").json()
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Do the quiz"})
+    assert (len(fake_model.seen) == 3) == nudged
+    if nudged:
+        assert fake_model.seen[2][-1]["content"] == agent.NUDGE
+
+
+def test_a_reply_cut_by_the_context_window_is_continued(client, alice, fake_model):
+    fake_model.rounds = [
+        [{"name": "remember", "arguments": {"fact": "x"}}],
+        ["The answers are 1, 3 and", ("done", {"reason": "length", "prompt_tokens": 16000})],
+        ["Finished."],
+    ]
+    chat = client.post("/api/chats").json()
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Do the quiz"})
+    assert len(fake_model.seen) == 3
 
 
 async def collect_with_answer(user, approve: bool) -> list[dict]:
@@ -261,7 +305,7 @@ def test_a_tools_screenshot_reaches_the_model_and_the_page(client, alice, fake_m
         return Seen("The screen.", ["c2NyZWVu"])
 
     tool = Tool(name="look", description="", parameters={}, run=look, label=lambda a: "Looking")
-    monkeypatch.setattr(agent, "tools_for", lambda user: {"look": tool})
+    monkeypatch.setattr(agent.catalog, "groups_for", lambda user: {"test": list({"look": tool}.values())})
     fake_model.rounds = [[{"name": "look", "arguments": {}}], ["I see it"]]
     chat = client.post("/api/chats").json()
     events = read_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Look"}))
@@ -317,7 +361,7 @@ def test_a_screenshot_the_user_asked_for_is_kept_with_the_chat(client, alice, fa
         return Seen("Screenshot taken.", [base64.b64encode(b"jpeg-bytes").decode()], keep=True)
 
     tool = Tool(name="snap", description="", parameters={}, run=snap, label=lambda a: "Taking a screenshot")
-    monkeypatch.setattr(agent, "tools_for", lambda user: {"snap": tool})
+    monkeypatch.setattr(agent.catalog, "groups_for", lambda user: {"test": list({"snap": tool}.values())})
     fake_model.rounds = [[{"name": "snap", "arguments": {}}], ["Here it is."]]
     chat = client.post("/api/chats").json()
     client.post(f"/api/chats/{chat['id']}/messages", json={"content": "screenshot please"})

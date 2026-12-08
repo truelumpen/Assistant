@@ -53,8 +53,8 @@ def alice(client):
 class FakeModel:
     """Stands in for Ollama. Plays one scripted round per call to the model.
 
-    A round is a list of strings (text pieces), dicts (tool calls) and
-    exceptions (raised at that point). With no script it answers "Hello there!"
+    A round is a list of strings (text pieces), dicts (tool calls), tuples
+    (sent as they are, e.g. ("done", {...})) and exceptions (raised at that point). With no script it answers "Hello there!"
     in three pieces.
     """
 
@@ -71,6 +71,8 @@ class FakeModel:
                 raise item
             if isinstance(item, str):
                 yield "text", item
+            elif isinstance(item, tuple):
+                yield item  # e.g. ("done", {"reason": "length"})
             else:
                 yield "tool_call", item
 

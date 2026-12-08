@@ -34,10 +34,56 @@ class Plugin:
     listed: Callable[[], bool] = lambda: True
     # Built-in plugins are part of the assistant: always on, not on the Plugins page.
     built_in: bool = False
+    # The tool catalog (app/catalog.py): words in a request that call for this
+    # plugin's tools, when to use them (for the model's catalog), and how (added
+    # to the system prompt while its tools are loaded). No cues: always loaded.
+    cues: str = ""
+    use_when: str = ""
+    guide: str = ""
 
     @property
     def needs_account(self) -> bool:
         return self.oauth is not None or self.link is not None
+
+
+# ---------- The catalog's cues and guides ----------
+# Cues are deliberately broad: loading a plugin it didn't need costs a few hundred
+# tokens; missing one leaves the model to find it in the catalog (use_tools).
+DAYS = r"mon|tue|wed|thu|fri|sat|sun"
+TASK_CUES = (
+    rf"\bremind|\bschedul|\balarm|\bevery (day|morning|evening|night|week|hour|weekday|{DAYS})|"
+    rf"\b(tomorrow|tonight|later today|daily|weekly|weekdays?|each (day|week)|times a (day|week))\b|"
+    rf"\bin \d+ ?(min|hour|h\b|day)|\bat \d{{1,2}}(:\d\d)?\s*(am|pm)?\b|\bon ({DAYS})|"
+    r"\b(my|the) (tasks|reminders|schedule)\b"
+)
+MAP_CUES = (
+    r"\bmaps?\b|\broute|\bdirections?\b|\bdriv(e|ing)\b|\bwalk(ing)? to\b|\bcommute|\bhow far\b|"
+    r"\bdistance|\bnear(by| me| here)\b|\bwhere is\b|\baddress|\bget (to|there|home)\b|\btrip to\b|\bnavigat"
+)
+COMPUTER_CUES = (
+    r"\bbrowser|\bcloud computer|\bwebsite|\bweb ?site|https?://|\b[\w-]+\.(com|org|net|io|ai|dev|app|co)\b|"
+    r"\blog ?in|\bsign ?(in|up)|\bclick|\bfill (in|out)|\bform\b|\b(buy|order|book|purchase|checkout|cart)\b|"
+    r"\bterminal|\bcommand|\binstall"
+)
+DEVICE_CUES = (
+    r"\bmy (own )?(computer|laptop|mac|pc|machine|screen|desktop|files?|folders?|downloads|documents|terminal)\b|"
+    r"\bon my (computer|laptop|mac|pc|machine)\b"
+)
+TASK_GUIDE = (
+    "- To remind the user or do something later, use schedule_task."
+)
+CLOUD_VS_OWN = (
+    "- Your cloud computer (browser_ tools, run_command) is your own machine in the cloud. The user's "
+    "own computer and files are only reachable with the device_ tools."
+)
+COMPUTER_GUIDE = (
+    "- To do anything on a website (log in, search a shop, buy, fill in a form), use the browser_ "
+    "tools of your cloud computer. web_search and open_page only read pages; they can't click or log in.\n"
+    "- Don't ask for passwords in the chat. If a site needs a login the user hasn't given you, or "
+    "shows a CAPTCHA, tell them to press Take over in the computer view, do it, then press Hand back "
+    "and tell you to continue.\n" + CLOUD_VS_OWN
+)
+DEVICE_GUIDE = CLOUD_VS_OWN
 
 
 PLUGINS: dict[str, Plugin] = {
@@ -63,6 +109,9 @@ PLUGINS: dict[str, Plugin] = {
             description="Reminders and tasks it runs later on its own, at the time you say.",
             tools=tasks.TOOLS,
             default_on=True,
+            cues=TASK_CUES,
+            use_when="reminders and anything to do later or on a schedule",
+            guide=TASK_GUIDE,
         ),
         Plugin(
             id="maps",
@@ -71,6 +120,8 @@ PLUGINS: dict[str, Plugin] = {
             tools=maps.TOOLS,
             default_on=True,
             configured=lambda: bool(settings.google_maps_key),
+            cues=MAP_CUES,
+            use_when="places, addresses, routes, directions, trips",
         ),
         Plugin(
             id="computer",
@@ -79,6 +130,9 @@ PLUGINS: dict[str, Plugin] = {
             tools=computer.TOOLS,
             built_in=True,
             configured=lambda: bool(settings.computer_manager_url),
+            cues=COMPUTER_CUES,
+            use_when="doing things on websites: log in, click, fill forms, buy, book; running commands",
+            guide=COMPUTER_GUIDE,
         ),
         Plugin(
             id="github",
@@ -87,6 +141,8 @@ PLUGINS: dict[str, Plugin] = {
             tools=github.TOOLS,
             oauth=("github", "repo"),
             configured=lambda: bool(settings.github_client_id),
+            cues=r"\bgit ?hub\b|\brepo(s|sitor(y|ies))?\b|\bissues?\b|pull request",
+            use_when="the user's GitHub repositories, issues and files",
         ),
         Plugin(
             id="notion",
@@ -95,6 +151,8 @@ PLUGINS: dict[str, Plugin] = {
             tools=notion.TOOLS,
             oauth=("notion", ""),
             configured=lambda: bool(settings.notion_client_id),
+            cues=r"\bnotion\b|\bnotes?\b",
+            use_when="the user's Notion pages and notes",
         ),
         Plugin(
             id="telegram",
@@ -103,6 +161,8 @@ PLUGINS: dict[str, Plugin] = {
             tools=telegram.TOOLS,
             link=lambda user_id: {"connect_url": telegram.link_url(user_id)},
             configured=lambda: bool(settings.telegram_bot_token),
+            cues=r"\btelegram\b|\b(message|text|ping|notify) me\b|\bsend (it|this|that|them) to me\b",
+            use_when="messaging the user on Telegram",
         ),
         Plugin(
             id="device",
@@ -114,6 +174,9 @@ PLUGINS: dict[str, Plugin] = {
                 "Bridge running" if device.is_online(user["id"])
                 else "Bridge not running: start it with python3 assistant-bridge.py"
             ),
+            cues=DEVICE_CUES,
+            use_when="the user's own computer: their files, folders, apps and screen",
+            guide=DEVICE_GUIDE,
         ),
     ]
 }
@@ -181,16 +244,23 @@ def switched_off_stand_in(plugin: Plugin, tool: Tool, needs_connect: bool) -> To
                    risky=False, before=None, shows_computer=False)
 
 
-def tools_for(user: dict) -> dict[str, Tool]:
-    """The tools this user's assistant can call: switched-on, ready plugins and
-    their connectors, plus stand-ins for plugins that are off (see above)."""
+def groups_for(user: dict) -> dict[str, list[Tool]]:
+    """The tools this user's assistant can call, by plugin: switched-on, ready plugins
+    and their connectors (as "connectors"), plus stand-ins for plugins that are off
+    (see above)."""
     saved = store.states(user["id"])
-    tools = []
+    groups = {}
     for p in PLUGINS.values():
         state = status(p, user, saved.get(p.id))
         if state == "ready" and is_enabled(p, saved.get(p.id)):
-            tools += p.tools
+            groups[p.id] = list(p.tools)
         elif state in ("ready", "needs_connect"):
-            tools += [switched_off_stand_in(p, t, state == "needs_connect") for t in p.tools]
-    tools += connectors.tools_for(user["id"])
-    return {t.name: t for t in tools}
+            groups[p.id] = [switched_off_stand_in(p, t, state == "needs_connect") for t in p.tools]
+    if mcp := connectors.tools_for(user["id"]):
+        groups["connectors"] = mcp
+    return groups
+
+
+def tools_for(user: dict) -> dict[str, Tool]:
+    """All of them, by name."""
+    return {t.name: t for tools in groups_for(user).values() for t in tools}

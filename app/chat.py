@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
-from app import agent, approvals, llm
+from app import agent, approvals, catalog, llm
 from app.auth import current_user
 from app.config import settings
 from app.db import get_db
@@ -66,18 +66,12 @@ def system_prompt(user: dict) -> str:
         "How you work:\n"
         "- Do tasks with your tools, then answer in one to three short sentences with the result. "
         "Don't narrate each step: the user sees your steps live. Write more only when asked for detail.\n"
-        "- To do anything on a website (log in, search a shop, buy, fill in a form), use the browser_ "
-        "tools of your cloud computer. web_search and open_page only read pages; they can't click or log in.\n"
-        "- Don't ask for passwords in the chat. If a site needs a login the user hasn't given you, or "
-        "shows a CAPTCHA, tell them to press Take over in the computer view, do it, then press Hand back "
-        "and tell you to continue.\n"
-        "- Your cloud computer (browser_ tools, run_command) is your own machine in the cloud. The user's "
-        "own computer and files are only reachable with the device_ tools.\n"
+        # The guides of the plugins loaded for this turn go here (see app/catalog.py).
+        f"{catalog.GUIDES}\n"
         "- Something is done only when a tool did it and succeeded. Never say you did something you "
         "haven't done with a tool. After an important step, like a purchase, check the page shows it worked.\n"
-        "- To remind the user or do something later, use schedule_task. A message starting with "
-        f"{SCHEDULED} is a task the user scheduled earlier that is due now: do it now and don't schedule it "
-        "again. For a reminder, just remind them in one short sentence."
+        f"- A message starting with {SCHEDULED} is a task the user scheduled earlier that is due now: do it "
+        "now and don't schedule it again. For a reminder, just remind them in one short sentence."
     )
     if off := switched_off(user):
         # Their tools answer "switched off" (see registry); naming them here also

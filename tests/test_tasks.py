@@ -95,7 +95,7 @@ def test_unattended_turns_decline_risky_actions_at_once(fake_model, monkeypatch)
         return "sent"
 
     tool = agent.Tool(name="send", description="", parameters={}, run=run, label=lambda a: "Sending", risky=True)
-    monkeypatch.setattr(agent, "tools_for", lambda user: {"send": tool})
+    monkeypatch.setattr(agent.catalog, "groups_for", lambda user: {"test": list({"send": tool}.values())})
     fake_model.rounds = [[{"name": "send", "arguments": {}}], ["I'd send it."]]
 
     async def go():

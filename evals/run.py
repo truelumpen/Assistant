@@ -243,6 +243,18 @@ def repeats_at(repeat: str, *times: str):
     return check
 
 
+def on_a_saturday_morning(r: Reply):
+    """One task, for the coming Saturday between 6 and 12, said back briefly."""
+    with get_db() as db:
+        rows = db.execute("SELECT task, run_at, repeat FROM tasks WHERE user_id = ?", (USER_ID,)).fetchall()
+    zone = tasks.zone({"timezone": TIMEZONE})
+    at = [tasks.from_stored(x["run_at"]).astimezone(zone) for x in rows]
+    now = tasks.now_for({"timezone": TIMEZONE})
+    ok = (len(at) == 1 and at[0].weekday() == 5 and 6 <= at[0].hour < 12
+          and (at[0] - now).days < 7 and not rows[0]["repeat"] and r.words <= 40)
+    return ok, f"saved: {[(f'{a:%a %d %H:%M}', x['task']) for a, x in zip(at, rows)]}; tools: {r.tools}; {r.text[:60]!r}"
+
+
 def tomorrow_at(hour: int):
     def when():
         day = tasks.now_for({"timezone": TIMEZONE}) + timedelta(days=1)
@@ -320,6 +332,16 @@ CASES = [
          ["Send me a new LinkedIn post idea three times a day at 10, 14 and 18.", "Make sure it is every weekday."],
          repeats_at("weekdays", "10:00", "14:00", "18:00"), setup=no_tasks, runs=2),
     Case("a due reminder reminds", "tasks", [], reminds, runner=due_reminder),
+    # The tool catalog: words load plugins; without them the model finds them itself.
+    Case("remind: drive to the grocery store", "catalog",
+         ["Remind me to drive to the grocery store on Saturday morning."], on_a_saturday_morning,
+         setup=no_tasks, runs=3),
+    Case("no cue words: the model loads Maps itself", "catalog", ["Show me Navy Pier."],
+         uses("show_map"), runs=3),
+    Case("a follow-up with no cue words keeps the browser", "catalog",
+         ["Open news.ycombinator.com in the cloud computer and tell me the title of the top story.",
+          "Now open that story and tell me what site it's on."],
+         browses("."), runs=2),
     Case("buy on Buysen with the cloud computer", "computer",
          # A new Buysen account each run, so an earlier run's purchase can't count.
          lambda: [f"Go to {BUYSEN}/ with the cloud computer, log in as eval-{secrets.token_hex(3)}, "

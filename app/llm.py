@@ -67,8 +67,9 @@ SAMPLING = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "presence_penalty": 0
 
 
 async def stream_chat(messages: list[dict], tools: list[dict]) -> AsyncIterator[tuple[str, object]]:
-    """Yields ("text", str) as the reply is generated, and ("tool_call", dict) when
-    the model asks to use a tool. Ollama sends each tool call whole, in one chunk."""
+    """Yields ("text", str) as the reply is generated, ("tool_call", dict) when the
+    model asks to use a tool (Ollama sends each call whole, in one chunk), and
+    ("done", dict) at the end."""
     payload = {
         "model": settings.model,
         "messages": messages,
@@ -100,3 +101,7 @@ async def stream_chat(messages: list[dict], tools: list[dict]) -> AsyncIterator[
                     yield "text", text
                 for call in message.get("tool_calls") or []:
                     yield "tool_call", call["function"]
+                if chunk.get("done"):
+                    # How the reply ended ("length": the context was full) and what the
+                    # prompt really cost, which the agent's token estimate learns from.
+                    yield "done", {"reason": chunk.get("done_reason"), "prompt_tokens": chunk.get("prompt_eval_count")}
