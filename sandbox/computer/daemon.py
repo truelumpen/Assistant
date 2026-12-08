@@ -222,6 +222,51 @@ async def snapshot():
     return {"ok": True, "text": await browser.snapshot()}
 
 
+class Pointer(BaseModel):
+    x: float  # 0..1000 across the screenshot
+    y: float  # 0..1000 down it
+    double: bool = False
+
+
+class Keys(BaseModel):
+    text: str = ""  # typed where the cursor is
+    key: str = ""   # or one key, e.g. "Enter", "Tab", "Escape"
+
+
+async def shown(result: dict) -> dict:
+    """An action's result plus a screenshot: after a click by position, the model
+    checks what happened by looking, as it chose the spot by looking."""
+    if result["ok"]:
+        image = await browser.page.screenshot(type="jpeg", quality=75)
+        result["image"] = base64.b64encode(image).decode()
+    return result
+
+
+@app.post("/browser/mouse")
+async def mouse_click(body: Pointer):
+    """A click by position, for what the numbered elements miss: things inside
+    embedded frames (players, widgets, CAPTCHAs) or drawn on a canvas."""
+    x = max(0, min(1000, body.x)) / 1000 * VIEWPORT["width"]
+    y = max(0, min(1000, body.y)) / 1000 * VIEWPORT["height"]
+
+    async def run():
+        mouse = browser.page.mouse
+        await mouse.move(x, y, steps=12)  # glide there, as a hand would
+        await mouse.click(x, y, click_count=2 if body.double else 1, delay=60)
+    return await shown(await act(run))
+
+
+@app.post("/browser/keys")
+async def keys(body: Keys):
+    """Typing where the cursor is, e.g. into a field inside a frame after clicking it."""
+    async def run():
+        if body.text:
+            await browser.page.keyboard.type(body.text, delay=20)
+        if body.key:
+            await browser.page.keyboard.press(body.key)
+    return await shown(await act(run))
+
+
 @app.get("/browser/screenshot")
 async def screenshot():
     """What the browser shows right now, as a JPEG: for the user, and for the model to look at."""

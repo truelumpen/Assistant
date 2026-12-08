@@ -5,9 +5,12 @@ computer manager (sandbox/manager). This module is the app's side: the tools the
 model calls, and the live view and take-over routes the chat page uses.
 """
 
+import time
+
 import httpx
 
 from app.config import settings
+from app.plugins.device import SPOT, SPOT_Y, spot
 from app.tools.base import Seen, Tool
 
 
@@ -43,7 +46,44 @@ async def browser_read(user: dict) -> str:
 
 async def browser_screenshot(user: dict) -> Seen:
     result = await call(user, "GET", "browser/screenshot")
+    _last_look[user["id"]] = time.time()
     return Seen(f"Screenshot taken and shown to the user. {result['text']}", [result["image"]], keep=True)
+
+
+# ---------- The pointer: clicks by position on a screenshot ----------
+
+LOOK_FRESH = 120  # seconds a screenshot counts as "what the page shows now"
+_last_look: dict[int, float] = {}  # user id -> when the model last saw the browser
+
+
+async def _pointer(user: dict, path: str, body: dict) -> Seen:
+    result = await call(user, "POST", f"browser/{path}", body)
+    if not result.get("image"):
+        return Seen(result["text"])
+    _last_look[user["id"]] = time.time()  # every pointer action replies with a fresh screenshot
+    # The page's text is in the screenshot: only its address, to keep the context small.
+    return Seen(f"Done. Here is the page now. {result['text'].splitlines()[0]}", [result["image"]])
+
+
+async def look_first(user: dict, args: dict) -> Seen | None:
+    """A position only means something on a screenshot the model has just seen.
+    If it hasn't looked lately, it gets one instead of a blind click."""
+    if time.time() - _last_look.get(user["id"], 0) <= LOOK_FRESH:
+        return None
+    shot = await browser_screenshot(user)
+    return Seen(
+        "Nothing was clicked yet: you hadn't seen the page. Here it is now. "
+        "Call the tool again with a position taken from this screenshot.",
+        shot.images,
+    )
+
+
+async def browser_click_at(user: dict, x, y, double: bool = False) -> Seen:
+    return await _pointer(user, "mouse", {"x": spot(x), "y": spot(y), "double": bool(double)})
+
+
+async def browser_press(user: dict, text: str = "", key: str = "") -> Seen:
+    return await _pointer(user, "keys", {"text": text, "key": key})
 
 
 async def browser_click(user: dict, ref: int) -> str:
@@ -114,6 +154,41 @@ TOOLS = [
         parameters={"type": "object", "properties": {"ref": REF}, "required": ["ref"]},
         run=browser_click,
         label=lambda args: f"Clicking [{args.get('ref', '?')}]",
+        shows_computer=True,
+    ),
+    Tool(
+        name="browser_click_at",
+        description=(
+            "Click by position, with the mouse, like a person. For what isn't in the numbered "
+            "elements (inside an embedded player, a widget or a CAPTCHA): look with browser_screenshot, "
+            "then click the spot. Returns a new screenshot."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "x": {"type": "integer", "description": SPOT},
+                "y": {"type": "integer", "description": SPOT_Y},
+                "double": {"type": "boolean", "description": "Double-click"},
+            },
+            "required": ["x", "y"],
+        },
+        run=browser_click_at,
+        before=look_first,
+        label=lambda args: "Clicking with the mouse",
+        shows_computer=True,
+    ),
+    Tool(
+        name="browser_press",
+        description=(
+            "Type text, or press one key (Enter, Tab, Escape, ArrowDown...), wherever the cursor is: "
+            "e.g. after browser_click_at on a field. Returns a new screenshot."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {"text": {"type": "string"}, "key": {"type": "string"}},
+        },
+        run=browser_press,
+        label=lambda args: f"Typing “{args.get('text', '')[:40]}”" if args.get("text") else f"Pressing {args.get('key', '')}",
         shows_computer=True,
     ),
     Tool(

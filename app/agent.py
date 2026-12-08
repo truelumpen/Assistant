@@ -36,7 +36,7 @@ MAX_ROUNDS = 12  # browsing takes many small steps; this still stops a model loo
 TRUSTED_RESULTS = {"remember", "forget", "schedule_task", "list_tasks", "cancel_task", "show_map",
                    "telegram_send"}
 NEW_LINK = {"open_page", "browser_open"}
-OWN_WORDS = {"browser_type"}
+OWN_WORDS = {"browser_type", "browser_press"}
 ASK_WHEN_TAINTED = {"run_command", "remember", "schedule_task"}
 
 
