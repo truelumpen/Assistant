@@ -276,7 +276,7 @@ def due_reminder(client) -> Reply:
         left = db.execute("SELECT COUNT(*) FROM tasks WHERE user_id = ?", (USER_ID,)).fetchone()[0]
     trace = json.loads(reply["trace"]) if reply["trace"] else []
     calls = [c["function"]["name"] for m in trace if m["role"] == "assistant" for c in m["tool_calls"]]
-    return Reply(reply["content"], [], calls + ["schedule_task"] * left, [], 0, time.time() - start)
+    return Reply(reply["content"], [], calls + ["schedule_task"] * left, [], time.time() - start)
 
 
 def reminds(r: Reply):
