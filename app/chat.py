@@ -110,9 +110,15 @@ replying: dict[int, int] = {}  # user id -> replies streaming now
 USE_BROWSER = re.compile(r"cloud computer|\blog ?in\b|\bsign ?in\b|captcha", re.IGNORECASE)
 BROWSER_NOTE = (
     "\n\n(Note from the app, not the user: do this with the browser_ tools of your cloud computer, "
-    "not open_page. Never ask for a username or password: the user logs in, or solves a CAPTCHA, "
-    "themselves. When a login form or CAPTCHA is on screen, stop and reply: \"The page is open. "
-    "Press Take over, log in, then press Hand back and tell me to continue.\")"
+    "not open_page.)"
+)
+# Unless the message says what to log in with, the user logs in themselves. Decided
+# here, not by the model: told "unless", qwen stopped at every login form.
+GIVES_LOGIN = re.compile(r"\blog ?in as\b|\bsign ?in as\b|user ?name|password", re.IGNORECASE)
+HAND_OVER = (
+    "\n\n(Note from the app, not the user: never ask for a username or password; the user logs in, or "
+    "solves a CAPTCHA, themselves. When a login form or CAPTCHA is on screen, stop and reply: \"The page "
+    "is open. Press Take over, log in, then press Hand back and tell me to continue.\")"
 )
 
 
@@ -124,7 +130,8 @@ def look_it_up(message: dict) -> None:
     if FACT_QUESTION.match(message["content"]):
         message["content"] += LOOK_IT_UP
     elif USE_BROWSER.search(message["content"]):
-        message["content"] += BROWSER_NOTE
+        gives_login = GIVES_LOGIN.search(message["content"])
+        message["content"] += BROWSER_NOTE + ("" if gives_login else HAND_OVER)
 
 
 def owned_chat(db, chat_id: int, user: dict):
