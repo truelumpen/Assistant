@@ -238,7 +238,7 @@ async def type_text(body: Type):
         field = await browser.element(body.ref)
         # Key by key, not fill(): many search boxes only show their suggestions on key presses.
         await field.fill("", timeout=10000)
-        await field.press_sequentially(body.text, delay=20)
+        await field.type(body.text, delay=20)
         if body.submit:
             await field.press("Enter")
         else:
