@@ -27,6 +27,8 @@ TOKEN = os.environ["MANAGER_TOKEN"]
 IMAGE = os.environ.get("COMPUTER_IMAGE", "assistant-computer")
 NETWORK = os.environ["COMPUTER_NETWORK"]  # the internal network the computers live on
 PROXY_URL = os.environ["PROXY_URL"]
+# The browser's clock matches where the server's IP address is (see the computer's daemon).
+BROWSER_TIMEZONE = os.environ.get("BROWSER_TIMEZONE", "America/Chicago")
 MAX_RUNNING = int(os.environ.get("MAX_COMPUTERS", "4"))
 IDLE_SECONDS = int(os.environ.get("IDLE_SECONDS", "900"))
 
@@ -69,6 +71,7 @@ def launch(user_id: int) -> None:
         network=NETWORK,                    # internal: its only way out is the proxy
         environment={
             "COMPUTER_TOKEN": computer_token(user_id),
+            "BROWSER_TIMEZONE": BROWSER_TIMEZONE,
             "PROXY_URL": PROXY_URL,
             "HTTP_PROXY": PROXY_URL, "HTTPS_PROXY": PROXY_URL,
             "http_proxy": PROXY_URL, "https_proxy": PROXY_URL,

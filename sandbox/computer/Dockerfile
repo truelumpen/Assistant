@@ -5,11 +5,12 @@ FROM python:3.12-slim
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 # Everyday command-line tools (and libatomic, which Playwright's driver needs),
-# then Chromium's headless build (no window needed) and the libraries it needs.
+# then the full Chromium (run headless) and the libraries it needs. Not the
+# smaller "headless shell": sites see it as a bot and CAPTCHAs never end.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl git ca-certificates fonts-noto-color-emoji libatomic1 \
     && pip install --no-cache-dir playwright==1.65.3 fastapi uvicorn \
-    && playwright install --with-deps --only-shell chromium \
+    && playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/*
 
 # Everything runs as an ordinary user. Its home is kept between sessions (a volume).

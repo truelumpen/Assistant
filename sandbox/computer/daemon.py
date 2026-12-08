@@ -24,6 +24,7 @@ TOKEN = os.environ["COMPUTER_TOKEN"]
 PROXY = os.environ.get("PROXY_URL")  # every request leaves through the egress proxy
 PROFILE = "/home/sandbox/.browser-profile"  # logins and cookies survive a restart
 VIEWPORT = {"width": 1280, "height": 800}
+TIMEZONE = os.environ.get("BROWSER_TIMEZONE", "America/Chicago")
 TEXT_CHARS = 3_000
 SHELL_CHARS = 8_000
 
@@ -69,12 +70,25 @@ class Browser:
 
     async def start(self):
         self.playwright = await async_playwright().start()
-        self.context = await self.playwright.chromium.launch_persistent_context(
-            PROFILE,
+        # Look like the ordinary Chrome a person would use from this connection, so
+        # CAPTCHAs the user solves in the live view are accepted instead of repeating:
+        # full Chromium, no automation flag, no "Headless" in its name, and the
+        # clock and language of the place the server's IP address is in.
+        options = dict(
+            channel="chromium",
             headless=True,
             viewport=VIEWPORT,
             proxy={"server": PROXY} if PROXY else None,
+            args=["--disable-blink-features=AutomationControlled"],
+            locale="en-US",
+            timezone_id=TIMEZONE,
         )
+        self.context = await self.playwright.chromium.launch_persistent_context(PROFILE, **options)
+        agent = await self.context.pages[0].evaluate("navigator.userAgent") if self.context.pages else ""
+        if "Headless" in agent:  # the User-Agent can only be set at launch: start again with it fixed
+            await self.context.close()
+            self.context = await self.playwright.chromium.launch_persistent_context(
+                PROFILE, **options, user_agent=agent.replace("HeadlessChrome", "Chrome"))
         self.page = self.context.pages[0] if self.context.pages else await self.context.new_page()
         # Links that open a new tab open in this one instead: there's only one view.
         self.context.on("page", self._adopt_popup)
@@ -300,7 +314,10 @@ async def user_input(body: Input):
     """The user taking over: their clicks and keys go to the same tab the agent uses."""
     mouse, keyboard = browser.page.mouse, browser.page.keyboard
     if body.kind == "click":
-        await mouse.click(body.x * VIEWPORT["width"], body.y * VIEWPORT["height"])
+        # Glide there, then click: a pointer that jumps straight onto a CAPTCHA's
+        # checkbox looks like a bot, and the CAPTCHA asks again.
+        await mouse.move(body.x * VIEWPORT["width"], body.y * VIEWPORT["height"], steps=12)
+        await mouse.click(body.x * VIEWPORT["width"], body.y * VIEWPORT["height"], delay=60)
     elif body.kind == "scroll":
         await mouse.move(body.x * VIEWPORT["width"], body.y * VIEWPORT["height"])
         await mouse.wheel(0, body.dy)
