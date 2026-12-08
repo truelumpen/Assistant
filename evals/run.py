@@ -161,7 +161,7 @@ def clicks_by_position(*any_of: str):
     def check(r: Reply):
         text = r.text.lower()
         ok = "browser_click_at" in r.tools and any(a.lower() in text for a in any_of)
-        return ok, f"tools: {r.tools}; {r.text[:110]!r}"
+        return ok, f"tools: {r.tools}; ...{r.text[-260:]!r}"
     return check
 
 
