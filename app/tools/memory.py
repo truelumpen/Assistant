@@ -9,6 +9,9 @@ from app.tools.base import Tool
 
 MAX_FACTS = 100
 MAX_FACT_CHARS = 300
+# All facts together: at 100 facts of 300 characters the system prompt alone would
+# take 10,000 of the model's 12,000-token budget (see agent.CONTEXT_BUDGET).
+MAX_TOTAL_CHARS = 6_000
 
 
 def recall(user_id: int) -> list[dict]:
@@ -24,10 +27,10 @@ async def remember(user: dict, fact: str) -> str:
     if len(fact) > MAX_FACT_CHARS:  # every fact goes into every system prompt
         return f"Not saved: keep a fact under {MAX_FACT_CHARS} characters."
     with get_db() as db:
-        count = db.execute(
-            "SELECT COUNT(*) FROM memories WHERE user_id = ?", (user["id"],)
-        ).fetchone()[0]
-        if count >= MAX_FACTS:
+        count, chars = db.execute(
+            "SELECT COUNT(*), COALESCE(SUM(LENGTH(fact)), 0) FROM memories WHERE user_id = ?", (user["id"],)
+        ).fetchone()
+        if count >= MAX_FACTS or chars + len(fact) > MAX_TOTAL_CHARS:
             return "Memory is full. Ask the user which facts to forget first."
         db.execute("INSERT INTO memories (user_id, fact) VALUES (?, ?)", (user["id"], fact))
     return "Saved."

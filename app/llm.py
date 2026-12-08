@@ -60,6 +60,11 @@ class ModelOutputError(RuntimeError):
     The model is fine; asking again normally works."""
 
 
+class ReplyCutOff(RuntimeError):
+    """The stream ended before Ollama said the reply was done: it restarted, or
+    the connection dropped. What arrived is half a reply, not a short one."""
+
+
 # Qwen's suggested settings for answers without the reasoning pass. The model's
 # own defaults (temperature 1, presence penalty 1.5) made it stop and describe
 # actions instead of taking them in 4 of 20 test runs; these did so in none.
@@ -105,3 +110,5 @@ async def stream_chat(messages: list[dict], tools: list[dict]) -> AsyncIterator[
                     # How the reply ended ("length": the context was full) and what the
                     # prompt really cost, which the agent's token estimate learns from.
                     yield "done", {"reason": chunk.get("done_reason"), "prompt_tokens": chunk.get("prompt_eval_count")}
+                    return
+            raise ReplyCutOff("the reply stopped before its end")

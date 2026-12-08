@@ -5,6 +5,7 @@ results, maybe opens a page, then writes its answer. Each round is one call
 to the model; tool results are fed back in as "tool" messages.
 """
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -19,10 +20,16 @@ from app.tools.base import Seen, Shown, Tool
 
 log = logging.getLogger(__name__)
 
-ATTEMPTS = 3  # tries per round when the model garbles a tool call
+ATTEMPTS = 3  # tries per round when the model garbles a tool call, or Ollama drops the reply
+RETRY_WAIT = 2  # seconds before asking a dropped reply again, times the attempt: Ollama may be reloading
 RETRY_NOTE = (
     "(Note from the app, not the user: your last tool call was malformed XML, so it did not run. "
     "Make the call again, closing each parameter exactly once. Don't repeat what you already said.)"
+)
+
+CUT_OFF_NOTE = (
+    "(Note from the app, not the user: a connection problem cut your reply off, and any tool call in it "
+    "did not run. Go on from where it stopped. Don't repeat what you already said.)"
 )
 
 # ---------- Prompt injection ----------
@@ -68,7 +75,6 @@ async def run_turn(
     said_something = False  # text from an earlier round gets a paragraph break before the next
     # Outside text has come in, this turn or earlier in the chat (see ASK_WHEN_TAINTED).
     tainted = any(m["role"] == "tool" and m.get("tool_name") not in TRUSTED_RESULTS for m in messages)
-    turn_start = len(messages)
     nudges, refused, results = 0, 0, {}  # results: call -> fingerprints of what it returned
     for round_no in range(MAX_ROUNDS + 1):
         wrap_up = round_no == MAX_ROUNDS or refused >= REFUSALS
@@ -104,14 +110,24 @@ async def run_turn(
                 if attempt == ATTEMPTS:
                     raise
                 log.warning("Retrying a round after bad model output: %s", exc)
-                if text:
-                    said_something = True
-                    messages.append({"role": "assistant", "content": text})
-                    messages.append({"role": "user", "content": RETRY_NOTE})
-                elif messages[-1].get("content") != RETRY_NOTE:
-                    # Nothing said yet. The same prompt gives the same broken call
-                    # (qwen adds a stray </parameter>), so it needs the note too.
-                    messages.append({"role": "user", "content": RETRY_NOTE})
+                note = RETRY_NOTE
+            except (httpx.TransportError, httpx.HTTPStatusError, llm.ReplyCutOff) as exc:
+                # Ollama dropped the connection, is restarting, or is loading the model
+                # again. Worth a short wait: one hiccup mustn't end a twenty-step task.
+                answered = getattr(exc, "response", None)
+                if attempt == ATTEMPTS or (answered is not None and answered.status_code < 500):
+                    raise
+                log.warning("Retrying a round after losing the model: %r", exc)
+                await asyncio.sleep(RETRY_WAIT * attempt)
+                note = CUT_OFF_NOTE if text else None
+            if text:
+                said_something = True
+                messages.append({"role": "assistant", "content": text})
+                messages.append({"role": "user", "content": note})
+            elif note == RETRY_NOTE and messages[-1].get("content") != RETRY_NOTE:
+                # Nothing said yet. The same prompt gives the same broken call
+                # (qwen adds a stray </parameter>), so it needs the note too.
+                messages.append({"role": "user", "content": RETRY_NOTE})
         meter.learn(sent, end.get("prompt_tokens"))
 
         if wrap_up:
@@ -127,17 +143,22 @@ async def run_turn(
         # copies that: a call with an empty name, which Ollama can't parse.
         messages.append({"role": "assistant", "content": text, "tool_calls": [{"function": c} for c in calls]})
         if not calls:
-            if nudges >= NUDGES or not stalled(text, end.get("reason"), messages[turn_start:]):
+            turn = this_turn(messages)
+            if nudges >= NUDGES or not stalled(text, end.get("reason"), turn):
+                if not said_something and not any(m["role"] == "tool" for m in turn):
+                    yield {"type": "token", "text": NO_REPLY}  # never an empty bubble
                 return
             # It said what it would do next, then stopped (or ran out of room) without
             # doing it. Most often in long browsing turns; the user had to say "go on".
             nudges += 1
             log.info("Nudging a stalled reply (%s)", end.get("reason"))
-            messages.append({"role": "user", "content": NUDGE})
+            messages.append({"role": "user", "content": NUDGE if said_something or len(turn) > 1 else EMPTY_NOTE})
             continue
 
         for call in calls:
-            name, args = call["name"], call.get("arguments") or {}
+            name, args = call["name"], call.get("arguments")
+            if not isinstance(args, dict):
+                args = {}  # "arguments": null, or a bare string
             key = json.dumps([name, args], sort_keys=True)
             if going_round(results.get(key, [])):
                 # The same call already gave the same result twice: a third won't differ.
@@ -180,6 +201,8 @@ WRAP_UP = (
     "(Note from the app, not the user: that's the limit of steps for this message. Don't call tools. "
     "In two or three sentences, tell the user what's done and what's left; they can say continue.)"
 )
+EMPTY_NOTE = "(Note from the app, not the user: your reply came out empty. Answer the user's message now.)"
+NO_REPLY = "_I couldn't put a reply together. Please ask again._"
 STOPPED = "_Stopped: this was going round in circles. Tell me how to go on, or say continue._"
 # The end of a reply that announces a next step: "Let me click on option 3:".
 ANNOUNCES = re.compile(
@@ -190,16 +213,15 @@ ANNOUNCES = re.compile(
 
 def stalled(text: str, reason: str | None, turn: list[dict]) -> bool:
     """Whether a reply without tool calls stopped before the task was done."""
-    if reason == "length":
-        return True  # cut off by the context window, not finished
+    if reason == "length" or not text.strip():
+        return True  # cut off by the context window, or nothing at all: not finished
     if not any(m["role"] == "tool" for m in turn):
         return False  # a plain answer, or a question before any work
-    last = text.strip().splitlines()[-1] if text.strip() else ""
-    return not last or bool(ANNOUNCES.search(last[-200:]))
+    return bool(ANNOUNCES.search(text.strip().splitlines()[-1][-200:]))
 
 
 def fingerprint(result: dict) -> str:
-    return hashlib.sha1((result.get("text", "") + "".join(result.get("images") or [])).encode()).hexdigest()
+    return hashlib.sha256((result.get("text", "") + "".join(result.get("images") or [])).encode()).hexdigest()
 
 
 def going_round(fingerprints: list[str]) -> bool:
@@ -247,7 +269,8 @@ def collect_garbage(messages: list[dict], schemas: list[dict], meter: Meter | No
     4. The oldest exchanges of the chat go, whole (never the system prompt or pinned ones).
     5. This task's older steps shrink to a line, keeping the latest KEEP_ROUNDS whole.
     6. The longest results left are cut short.
-    7. This task's oldest steps go, leaving a note that they happened."""
+    7. This task's oldest steps go, leaving a note that they happened.
+    8. Whatever is longest (a pasted wall of text, an attached document) is cut."""
     scale = meter.scale if meter else 1.0
     last_call = max((i for i, m in enumerate(messages) if m["role"] == "assistant"), default=-1)
     newest_image = max((i for i, m in enumerate(messages) if m["role"] == "tool" and m.get("images")), default=-1)
@@ -273,9 +296,7 @@ def collect_garbage(messages: list[dict], schemas: list[dict], meter: Meter | No
     def fits() -> bool:
         return size() <= budget
 
-    newest_user = max(
-        (i for i, m in enumerate(messages) if m["role"] == "user" and not is_note(m)), default=0
-    )
+    newest_user = newest_request(messages)
     # 3. Earlier replies' steps.
     for m in messages[:newest_user]:
         if fits():
@@ -311,10 +332,10 @@ def collect_garbage(messages: list[dict], schemas: list[dict], meter: Meter | No
         first = newest_user + 1
         if messages[first].get("dropped"):
             first += 1  # the note itself stays
+        dropped += messages[first]["role"] == "assistant"  # not the app's own notes between steps
         del messages[first]  # the call, then its results
         while first < len(messages) and messages[first]["role"] == "tool":
             del messages[first]
-        dropped += 1
     if dropped:
         note = messages[newest_user + 1] if messages[newest_user + 1].get("dropped") else None
         if note is None:
@@ -322,16 +343,40 @@ def collect_garbage(messages: list[dict], schemas: list[dict], meter: Meter | No
             messages.insert(newest_user + 1, note)
         note["dropped"] += dropped
         note["content"] = DROPPED.format(note["dropped"])
+    # 8. The last resort. Until here only tool results were cut; a message of the user's
+    # own (20,000 characters, plus up to five documents) can alone be larger than the window.
+    while not fits():
+        longest = max((m for m in messages if m["role"] != "system" and not m.get("pinned")),
+                      key=lambda m: len(m["content"]), default=None)
+        if longest is None or len(longest["content"]) <= KEEP_CHARS + len(FIT_NOTE):
+            log.warning("The prompt is over the budget and nothing is left to cut (%s tokens)", size())
+            break
+        spare = int((size() - budget) * 3 / scale) + len(FIT_NOTE) + 3
+        longest["content"] = longest["content"][:max(KEEP_CHARS, len(longest["content"]) - spare)] + FIT_NOTE
     return sum(map(tokens, messages)) + tool_tokens  # unscaled: the meter compares it with the real count
 
 
 CUT = 600
 CUT_NOTE = "\n[shortened to fit; read it again for the rest]"
 DROPPED = "(Note from the app: {} earlier steps of this task were removed to save space. Don't redo them.)"
+KEEP_CHARS = 1500  # step 8 leaves at least this much of any message
+FIT_NOTE = "\n[the rest was too long to fit and was left out]"
 
 
 def is_note(message: dict) -> bool:
     return message["role"] == "user" and message["content"].startswith("(Note from the app")
+
+
+def newest_request(messages: list[dict]) -> int:
+    """Where the user's newest own message is (the app's notes to the model don't count)."""
+    return max((i for i, m in enumerate(messages) if m["role"] == "user" and not is_note(m)), default=0)
+
+
+def this_turn(messages: list[dict]) -> list[dict]:
+    """What the reply in progress has added: everything after the user's newest message.
+    Found by looking each time, never by a remembered position: garbage collection
+    deletes older messages, and every position after them shifts."""
+    return messages[newest_request(messages) + 1:]
 
 
 def shorten(message: dict, chars: int) -> None:
@@ -346,6 +391,7 @@ def shorten(message: dict, chars: int) -> None:
         message["content"] = "[…] " + text[-chars:]
 
 
+TOOL_TIMEOUT = 200  # seconds; above every tool's own limit (the user's computer gets 170)
 UNATTENDED = (
     "Not done: this action needs the user's approval and they aren't here (this is a scheduled task). "
     "Tell them what you would do, so they can ask you when they're back."
@@ -382,13 +428,21 @@ async def run_tool(
             return
         if ask:
             approval_id = approvals.open_request(user["id"])
-            yield {"type": "approval", "id": approval_id, "label": label, "args": args}
-            if not await approvals.wait(approval_id):
+            try:
+                yield {"type": "approval", "id": approval_id, "label": label, "args": args}
+                approved = await approvals.wait(approval_id)
+            finally:
+                approvals.close(approval_id)  # also when the user closed the tab instead of answering
+            if not approved:
                 yield {"type": "tool_end", "status": "declined"}
                 yield {"type": "result", "text": "The user declined this action. Don't retry it."}
                 return
-        result = early if early is not None else await tool.run(user, **args)
+        # No tool may hang a reply for good: each has its own limits, this one is the net under them.
+        result = early if early is not None else await asyncio.wait_for(tool.run(user, **args), TOOL_TIMEOUT)
         status = "done"
+    except TimeoutError:
+        log.warning("Tool %s timed out", name)
+        result, status = f"Error: no answer after {TOOL_TIMEOUT} seconds, so it was stopped.", "error"
     except httpx.HTTPStatusError as exc:
         # Its message quotes the request URL, which can hold a key: give the status only.
         log.warning("Tool %s failed: HTTP %s", name, exc.response.status_code)
@@ -396,6 +450,8 @@ async def run_tool(
     except Exception as exc:
         log.warning("Tool %s failed: %r", name, exc)
         result, status = f"Error: {exc}", "error"
+    if not isinstance(result, str | Seen | Shown):
+        result = str(result)  # e.g. a connector that returned nothing: the model's messages are text
 
     images, card, keep = [], None, False
     if isinstance(result, Seen):

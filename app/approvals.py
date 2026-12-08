@@ -25,8 +25,12 @@ async def wait(approval_id: str) -> bool:
         return await asyncio.wait_for(future, TIMEOUT)
     except TimeoutError:
         return False
-    finally:
-        _pending.pop(approval_id, None)
+
+
+def close(approval_id: str) -> None:
+    """Forgets a request, answered or not. Without this, a tab closed while its
+    question was on screen left the request here for the life of the process."""
+    _pending.pop(approval_id, None)
 
 
 def answer(user_id: int, approval_id: str, approved: bool) -> bool:

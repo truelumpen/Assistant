@@ -370,6 +370,7 @@ class NewMessage(BaseModel):
 
 
 TRACE_RESULT_CHARS = 600  # how much of each earlier tool result the model sees again
+INTERRUPTED = "Not finished: the reply was interrupted here."
 
 
 def to_model_messages(user: dict, row, latest: bool) -> list[dict]:
@@ -393,7 +394,18 @@ def make_trace(turn: list[dict]) -> list[dict]:
             if len(text) > TRACE_RESULT_CHARS:
                 text = text[:TRACE_RESULT_CHARS] + "\n[shortened; read the page again for the rest]"
             trace.append({"role": "tool", "tool_name": m["tool_name"], "content": text})
-    return trace
+    # A reply stopped midway (the tab closed, the model went away) can end on a call
+    # that has no result yet. Replayed like that, the model sees a question it never
+    # got an answer to; give each such call a result that says so.
+    whole, waiting = [], []
+    for m in [*trace, {"role": "assistant"}]:
+        if m["role"] == "assistant":
+            whole += [{"role": "tool", "tool_name": n, "content": INTERRUPTED} for n in waiting]
+            waiting = [c["function"].get("name", "") for c in m.get("tool_calls") or []]
+        elif waiting:
+            waiting.pop(0)
+        whole.append(m)
+    return whole[:-1]
 
 
 async def with_heartbeat(events, every: float = 15):
@@ -484,7 +496,6 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
     for row in reversed(recent):  # oldest first; recent[0] is the message just sent
         history.extend(to_model_messages(user, row, latest=row is recent[0]))
     browsing = look_it_up(history[-1])
-    turn_start = len(history)
 
     async def events():
         reply, steps = "", []
@@ -508,8 +519,10 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
             yield sse({"type": "error", "message": "The model is unreachable right now."})
         finally:
             # Runs even if the user closes the tab mid-reply: keep what was generated.
-            save_reply(chat_id, reply, steps, history[turn_start:])
+            save_reply(chat_id, reply, steps, agent.this_turn(history))
             replying[user["id"]] -= 1
+            if not replying[user["id"]]:
+                del replying[user["id"]]  # no entry left behind for everyone who ever chatted
 
     return StreamingResponse(events(), media_type="text/event-stream")
 

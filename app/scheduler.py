@@ -19,16 +19,20 @@ from datetime import UTC, datetime, timedelta
 from app import agent
 from app.auth import load_user
 from app.chat import (
-    HISTORY_LIMIT, SCHEDULED, default_prompt_exchange, record, save_reply, system_prompt, to_model_messages,
+    HISTORY_LIMIT, SCHEDULED, default_prompt_exchange, files_in, record, save_reply, system_prompt,
+    to_model_messages,
 )
 from app.db import get_db
 from app.plugins import store, telegram
 from app.plugins.registry import PLUGINS, is_enabled, status
 from app.tools.tasks import describe, from_stored, next_run, to_stored
+from app.uploads import upload_dir
 
 log = logging.getLogger(__name__)
 CHECK_EVERY = 30  # seconds
 LATE = timedelta(minutes=10)  # later than this, the assistant mentions it
+SWEEP_EVERY = 3600  # seconds between sweeps for uploads nobody uses
+UNUSED_AFTER = timedelta(hours=24)  # a file picked but still not sent by then never will be
 
 
 def claim_due(now: datetime) -> list[dict]:
@@ -83,7 +87,6 @@ async def run_task(row: dict, now: datetime) -> int | None:
         *(earlier or []),
         {"role": "user", "content": message + nudge},
     ]
-    turn_start = len(history)
     reply, steps = "", []
     chat_id = row.get("chat_id") if earlier is not None else None
     try:
@@ -102,7 +105,7 @@ async def run_task(row: dict, now: datetime) -> int | None:
         else:
             db.execute("UPDATE chats SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", (chat_id,))
         db.execute("INSERT INTO messages (chat_id, role, content) VALUES (?, 'user', ?)", (chat_id, message))
-    save_reply(chat_id, reply, steps, history[turn_start:])
+    save_reply(chat_id, reply, steps, agent.this_turn(history))
     await tell_on_telegram(user, reply)
     return chat_id
 
@@ -127,10 +130,40 @@ async def run_due(now: datetime | None = None) -> None:
         await run_task(row, now)
 
 
+def sweep_uploads(now: datetime | None = None) -> int:
+    """Deletes uploads no message uses. A file is stored the moment it's picked,
+    before the message is sent; if the message never is (the tab was closed, the
+    file removed again), nothing else would ever delete it. Returns how many went."""
+    before = to_stored((now or datetime.now(UTC)) - UNUSED_AFTER)  # created_at is UTC in the same format
+    with get_db() as db:
+        used = files_in(db.execute(
+            "SELECT attachments, steps FROM messages WHERE attachments IS NOT NULL OR steps IS NOT NULL"
+        ).fetchall())
+        old = [r["id"] for r in db.execute("SELECT id FROM uploads WHERE created_at < ?", (before,))]
+        unused = [i for i in old if i not in used]
+        db.executemany("DELETE FROM uploads WHERE id = ?", [(i,) for i in unused])
+        known = {r["id"] for r in db.execute("SELECT id FROM uploads")}
+    for upload_id in unused:
+        (upload_dir() / upload_id).unlink(missing_ok=True)
+    # Files with no row at all: left by a crash between writing the file and saving its row.
+    strays = 0
+    if upload_dir().is_dir():
+        for path in upload_dir().iterdir():
+            if path.name not in known and path.stat().st_mtime < (now or datetime.now(UTC)).timestamp() - 3600:
+                path.unlink(missing_ok=True)
+                strays += 1
+    return len(unused) + strays
+
+
 async def run_forever() -> None:
+    last_sweep = 0.0
     while True:
         try:
             await run_due()
+            if asyncio.get_running_loop().time() - last_sweep >= SWEEP_EVERY:
+                last_sweep = asyncio.get_running_loop().time()
+                if swept := await asyncio.to_thread(sweep_uploads):
+                    log.info("Removed %s unused uploads", swept)
         except Exception:
             log.exception("Scheduler round failed")
         await asyncio.sleep(CHECK_EVERY)
