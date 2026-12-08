@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from app.config import settings
-from app.plugins import computer, connectors, device, github, google, maps, notion, store, telegram
+from app.plugins import computer, connectors, device, github, maps, notion, store, telegram
 from app.tools import memory, tasks, web
 from app.tools.base import Tool
 
@@ -79,35 +79,6 @@ PLUGINS: dict[str, Plugin] = {
             tools=computer.TOOLS,
             built_in=True,
             configured=lambda: bool(settings.computer_manager_url),
-        ),
-        Plugin(
-            id="google_calendar",
-            name="Google Calendar",
-            description="See your schedule, and add or remove events.",
-            tools=google.CALENDAR_TOOLS,
-            oauth=("google", "https://www.googleapis.com/auth/calendar.events "
-                             "https://www.googleapis.com/auth/calendar.readonly"),
-            configured=lambda: bool(settings.google_client_id),
-            listed=lambda: settings.google_published,
-        ),
-        Plugin(
-            id="gmail",
-            name="Gmail",
-            description="Search and read your email, and send messages.",
-            tools=google.GMAIL_TOOLS,
-            oauth=("google", "https://www.googleapis.com/auth/gmail.readonly "
-                             "https://www.googleapis.com/auth/gmail.send"),
-            configured=lambda: bool(settings.google_client_id),
-            listed=lambda: settings.google_published,
-        ),
-        Plugin(
-            id="google_drive",
-            name="Google Drive",
-            description="Saves docs and sheets to your Drive, and reads the ones it made.",
-            tools=google.DRIVE_TOOLS,
-            oauth=("google", "https://www.googleapis.com/auth/drive.file"),
-            configured=lambda: bool(settings.google_client_id),
-            listed=lambda: settings.google_published,
         ),
         Plugin(
             id="github",

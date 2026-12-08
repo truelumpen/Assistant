@@ -35,14 +35,6 @@ class Provider:
 
 def providers() -> dict[str, Provider]:
     return {
-        "google": Provider(
-            authorize_url="https://accounts.google.com/o/oauth2/v2/auth",
-            token_url="https://oauth2.googleapis.com/token",
-            client_id=settings.google_client_id,
-            client_secret=settings.google_client_secret,
-            # offline + consent: Google returns a refresh token, so access lasts past one hour.
-            extra={"access_type": "offline", "prompt": "consent"},
-        ),
         "github": Provider(
             authorize_url="https://github.com/login/oauth/authorize",
             token_url="https://github.com/login/oauth/access_token",
@@ -77,8 +69,6 @@ def consent_url(provider_name: str, plugin_id: str, scopes: str, request: Reques
     }
     if scopes:
         params["scope"] = scopes
-    if provider_name == "google":
-        params["login_hint"] = user["email"]  # pre-selects the account they signed in with
     return f"{provider.authorize_url}?{urlencode(params)}"
 
 

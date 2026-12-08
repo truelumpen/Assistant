@@ -15,9 +15,6 @@ const ICONS = {
 
 // Official logos for the brands, served from /static/icons.
 const LOGOS = {
-  google_calendar: "google_calendar.png",
-  gmail: "gmail.png",
-  google_drive: "google_drive.png",
   maps: "maps.png",
   github: "github.svg",
   notion: "notion.svg",

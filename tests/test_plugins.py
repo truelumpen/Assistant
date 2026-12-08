@@ -14,17 +14,9 @@ from app.plugins.registry import PLUGINS, tools_for
 
 
 @pytest.fixture
-def google_configured(monkeypatch):
-    monkeypatch.setattr(settings, "google_client_id", "client-123")
-    monkeypatch.setattr(settings, "google_client_secret", "secret-456")
-    monkeypatch.setattr(settings, "google_published", True)
-
-
-def test_google_plugins_stay_hidden_until_the_app_is_published(client, alice, google_configured, monkeypatch):
-    monkeypatch.setattr(settings, "google_published", False)
-    assert "gmail" not in by_id(client)
-    assert client.put("/api/plugins/gmail", json={"enabled": True}).status_code == 403
-    assert client.get("/plugins/gmail/connect", follow_redirects=False).headers["location"].startswith("/?plugin_error")
+def github_configured(monkeypatch):
+    monkeypatch.setattr(settings, "github_client_id", "client-123")
+    monkeypatch.setattr(settings, "github_client_secret", "secret-456")
 
 
 def read_events(resp) -> list[dict]:
@@ -35,14 +27,13 @@ def by_id(client) -> dict:
     return {p["id"]: p for p in client.get("/api/plugins").json()["plugins"]}
 
 
-def test_core_plugins_are_on_and_account_plugins_off(client, alice, google_configured):
+def test_core_plugins_are_on_and_account_plugins_off(client, alice, github_configured):
     plugins = by_id(client)
     assert "web" not in plugins  # built in: always on, not on the page
     assert plugins["memory"]["enabled"]
-    assert not plugins["google_calendar"]["enabled"]
-    assert plugins["google_calendar"]["status"] == "needs_connect"
-    assert plugins["github"]["status"] == "unavailable"  # no GitHub app set up in tests
-    assert plugins["gmail"]["status"] == "needs_connect"
+    assert not plugins["github"]["enabled"]
+    assert plugins["github"]["status"] == "needs_connect"
+    assert plugins["notion"]["status"] == "unavailable"  # no Notion app set up in tests
 
 
 def test_a_switched_off_plugins_tool_says_so_instead_of_running(client, alice, fake_model, monkeypatch):
@@ -65,65 +56,64 @@ def test_a_switched_off_plugins_tool_says_so_instead_of_running(client, alice, f
     assert client.get("/api/memories").json() == []
 
 
-def test_switching_on_an_unconnected_plugin_asks_to_connect(client, alice, google_configured):
-    resp = client.put("/api/plugins/google_calendar", json={"enabled": True}).json()
-    assert resp == {"connect_url": "/plugins/google_calendar/connect"}
-    assert client.put("/api/plugins/github", json={"enabled": True}).status_code == 403  # not set up
+def test_switching_on_an_unconnected_plugin_asks_to_connect(client, alice, github_configured):
+    resp = client.put("/api/plugins/github", json={"enabled": True}).json()
+    assert resp == {"connect_url": "/plugins/github/connect"}
+    assert client.put("/api/plugins/notion", json={"enabled": True}).status_code == 403  # not set up
 
 
-def test_oauth_connect_and_callback(client, alice, google_configured, monkeypatch):
-    resp = client.get("/plugins/google_calendar/connect", follow_redirects=False)
+def test_oauth_connect_and_callback(client, alice, github_configured, monkeypatch):
+    resp = client.get("/plugins/github/connect", follow_redirects=False)
     consent = urlsplit(resp.headers["location"])
     params = parse_qs(consent.query)
-    assert consent.netloc == "accounts.google.com"
+    assert consent.netloc == "github.com"
     assert params["client_id"] == ["client-123"]
-    assert "calendar.events" in params["scope"][0]
-    assert params["access_type"] == ["offline"]
+    assert params["scope"] == ["repo"]
 
     async def fake_exchange(provider, data):
         assert data["code"] == "the-code"
-        return {"access_token": "ya29.secret", "refresh_token": "1//refresh", "expires_at": time.time() + 3600}
+        return {"access_token": "gho_secret"}
 
     monkeypatch.setattr(oauth, "exchange", fake_exchange)
 
     # A forged state is turned away.
-    bad = client.get("/plugins/callback/google?state=forged&code=the-code", follow_redirects=False)
+    bad = client.get("/plugins/callback/github?state=forged&code=the-code", follow_redirects=False)
     assert bad.headers["location"] == "/?plugin_error=1"
 
     # The session was used up by the forged attempt, so start again for the real one.
-    resp = client.get("/plugins/google_calendar/connect", follow_redirects=False)
+    resp = client.get("/plugins/github/connect", follow_redirects=False)
     state = parse_qs(urlsplit(resp.headers["location"]).query)["state"][0]
-    ok = client.get(f"/plugins/callback/google?state={state}&code=the-code", follow_redirects=False)
-    assert ok.headers["location"] == "/?plugin_connected=google_calendar"
+    ok = client.get(f"/plugins/callback/github?state={state}&code=the-code", follow_redirects=False)
+    assert ok.headers["location"] == "/?plugin_connected=github"
 
-    calendar = by_id(client)["google_calendar"]
-    assert calendar["enabled"] and calendar["status"] == "ready"
-    assert "calendar_events" in tools_for(alice)
+    github = by_id(client)["github"]
+    assert github["enabled"] and github["status"] == "ready"
+    assert "github_repos" in tools_for(alice)
 
     # Tokens are encrypted at rest.
     with get_db() as db:
-        raw = db.execute("SELECT credentials FROM user_plugins WHERE plugin_id = 'google_calendar'").fetchone()[0]
-    assert "ya29" not in raw
+        raw = db.execute("SELECT credentials FROM user_plugins WHERE plugin_id = 'github'").fetchone()[0]
+    assert "gho_secret" not in raw
 
     # Disconnecting removes them.
-    client.delete("/api/plugins/google_calendar/connection")
-    assert store.credentials(alice["id"], "google_calendar") is None
-    assert by_id(client)["google_calendar"]["status"] == "needs_connect"
+    client.delete("/api/plugins/github/connection")
+    assert store.credentials(alice["id"], "github") is None
+    assert by_id(client)["github"]["status"] == "needs_connect"
 
 
-def test_expired_google_token_is_refreshed(client, alice, monkeypatch):
-    store.save_credentials(alice["id"], "gmail", {
-        "access_token": "old", "refresh_token": "1//refresh", "expires_at": time.time() - 10,
+def test_an_expiring_token_is_refreshed(client, alice, monkeypatch):
+    store.save_credentials(alice["id"], "github", {
+        "access_token": "old", "refresh_token": "ghr_refresh", "expires_at": time.time() - 10,
     })
 
     async def fake_exchange(provider, data):
-        assert data == {"grant_type": "refresh_token", "refresh_token": "1//refresh"}
+        assert data == {"grant_type": "refresh_token", "refresh_token": "ghr_refresh"}
         return {"access_token": "new", "expires_at": time.time() + 3600}
 
     monkeypatch.setattr(oauth, "exchange", fake_exchange)
-    assert asyncio.run(oauth.access_token(alice["id"], "gmail", "google")) == "new"
+    assert asyncio.run(oauth.access_token(alice["id"], "github", "github")) == "new"
     # The refresh token is kept even though the refresh didn't return a new one.
-    assert store.credentials(alice["id"], "gmail")["refresh_token"] == "1//refresh"
+    assert store.credentials(alice["id"], "github")["refresh_token"] == "ghr_refresh"
 
 
 def test_telegram_link_code_connects_the_chat(client, alice, monkeypatch):

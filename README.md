@@ -43,8 +43,7 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
   route, kept with the message). A switched-off
   plugin's tools stay visible to the model but only answer "this is off", so the
   assistant replies with one line saying what to switch on instead of improvising
-  with other tools. Google Calendar, Gmail, Google Drive (`drive.file`:
-  only files it made), GitHub, Notion and Telegram are connected per user with
+  with other tools. GitHub, Notion and Telegram are connected per user with
   OAuth (or a bot link) and start off. Tokens are
   encrypted at rest with Fernet and never reach the model. Any MCP server can be
   added by URL as a **custom connector**; its tools always need approval
@@ -123,7 +122,7 @@ about the user's computer, which led to the "this is off" stand-in tools.
 - [x] Phase 2: tool use with an approval toggle, web search, long-term memory
 - [x] Phase 3: file and image uploads, voice input
 - [x] Phase 4: a sandboxed terminal and browser for each user, with a live view
-- [x] Plugins page: Calendar, Gmail, GitHub, Notion, Telegram, custom MCP connectors
+- [x] Plugins: GitHub, Notion, Telegram, custom MCP connectors
 - [x] Night page: a Cloudflare Worker game while the server sleeps (`night/`)
 - [x] Phase 5: reminders and scheduled tasks
 - [x] Bridge to your own computer: files and commands (Linux, macOS)
