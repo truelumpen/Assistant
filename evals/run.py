@@ -336,8 +336,10 @@ CASES = [
     Case("remind: drive to the grocery store", "catalog",
          ["Remind me to drive to the grocery store on Saturday morning."], on_a_saturday_morning,
          setup=no_tasks, runs=3),
-    Case("no cue words: the model loads Maps itself", "catalog", ["Show me Navy Pier."],
-         uses("show_map"), runs=3),
+    # "walk from" is no cue; listed in use_tools, Maps gets loaded by the model.
+    Case("no cue words: the model loads Maps itself", "catalog",
+         ["Show me how to walk from Union Station to Navy Pier in Chicago."], uses("show_map"), runs=3),
+    Case("a place to see: map", "catalog", ["Show me Navy Pier."], uses("show_map"), runs=3),
     Case("a follow-up with no cue words keeps the browser", "catalog",
          ["Open news.ycombinator.com in the cloud computer and tell me the title of the top story.",
           "Now open that story and tell me what site it's on."],

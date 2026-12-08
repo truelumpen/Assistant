@@ -58,7 +58,7 @@ TASK_CUES = (
 )
 MAP_CUES = (
     r"\bmaps?\b|\broute|\bdirections?\b|\bdriv(e|ing)\b|\bwalk(ing)? to\b|\bcommute|\bhow far\b|"
-    r"\bdistance|\bnear(by| me| here)\b|\bwhere is\b|\baddress|\bget (to|there|home)\b|\btrip to\b|\bnavigat"
+    r"\bdistance|\bnear(by| me| here)\b|\bwhere\b|\bshow me\b|\baddress|\bget (to|there|home)\b|\btrip to\b|\bnavigat"
 )
 COMPUTER_CUES = (
     r"\bbrowser|\bcloud computer|\bwebsite|\bweb ?site|https?://|\b[\w-]+\.(com|org|net|io|ai|dev|app|co)\b|"

@@ -21,6 +21,7 @@ def loaded(request: str, earlier: list[dict] | None = None, browsing: bool = Fal
     ("Remind me to drive to the grocery store on Saturday morning", {"tasks", "maps"}),
     ("What's the capital of Peru?", set()),
     ("How do I get there from Union Station?", {"maps"}),
+    ("Show me Navy Pier.", {"maps"}),
     ("Log in to my account on buysen.com and order more coffee", {"computer"}),
     ("Every weekday at 8 send me the news", {"tasks"}),
     ("Open my Downloads folder", {"device"}),
