@@ -518,7 +518,11 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
             log.exception("Reply failed for chat %s", chat_id)
             yield sse({"type": "error", "message": "The model is unreachable right now."})
         finally:
-            # Runs even if the user closes the tab mid-reply: keep what was generated.
+            # Runs even if the user presses Stop or closes the tab mid-reply: keep what
+            # was generated, and don't leave a step spinning forever in the saved chat.
+            for step in steps:
+                if step["status"] == "running":
+                    step["status"] = "stopped"
             save_reply(chat_id, reply, steps, agent.this_turn(history))
             replying[user["id"]] -= 1
             if not replying[user["id"]]:

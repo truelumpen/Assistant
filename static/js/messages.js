@@ -87,7 +87,7 @@ function renderAttachments(attachments) {
   return box;
 }
 
-const STEP_ICONS = { running: "", done: "✓", declined: "✕", error: "!" };
+const STEP_ICONS = { running: "", done: "✓", declined: "✕", error: "!", stopped: "■" };
 
 function addStep(stepList, label, status = "running") {
   const step = document.createElement("div");
@@ -208,6 +208,15 @@ function setThinking(msg, on, text = "Thinking…") {
 
 export function showWaiting(reply) {
   setThinking(reply.msg, true);
+}
+
+// The user pressed Stop: keep what was written, and end whatever was mid-flight.
+export function showStopped({ msg, stepList, bubble }) {
+  setThinking(msg, false);
+  stepList.querySelectorAll(".approval").forEach((card) => card.remove());
+  stepList.querySelectorAll('.step[data-status="running"], .step[data-status="waiting"]')
+    .forEach((step) => setStepStatus(step, "stopped"));
+  if (!bubble.textContent) bubble.textContent = "Stopped.";
 }
 
 // Reads Server-Sent Events off the response and paints the reply as it grows.

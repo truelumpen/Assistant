@@ -2,13 +2,14 @@
 
 import { api, errorMessage } from "./api.js";
 import { ensureChat, setTitle } from "./chats.js";
-import { addMessage, readStream, showWaiting } from "./messages.js";
+import { addMessage, readStream, showStopped, showWaiting } from "./messages.js";
 import { els, state } from "./state.js";
 
 export function updateSendButton() {
   const uploading = state.pending.some((f) => f.uploading);
   const empty = !els.input.value.trim() && !state.pending.length;
-  els.send.disabled = state.replying || uploading || empty;
+  // While a reply streams the same button stops it, so it must stay clickable.
+  els.send.disabled = !state.replying && (uploading || empty);
 }
 
 export function autoGrow() {
@@ -19,8 +20,15 @@ export function autoGrow() {
 function setReplying(on) {
   state.replying = on;
   document.body.classList.toggle("replying", on);
+  els.send.textContent = on ? "■" : "↑";
+  els.send.title = on ? "Stop now" : "";
+  els.send.setAttribute("aria-label", on ? "Stop now" : "Send");
   updateSendButton();
 }
+
+// Closing the connection is the stop signal: the server ends the reply when its
+// reader goes away, and saves what was written so far.
+let stopper = null;
 
 // Hooks other modules can set, e.g. the computer view opening when the agent browses.
 export const hooks = { onComputer: null };
@@ -33,9 +41,11 @@ async function sendMessage(text, attachments) {
   const reply = addMessage("assistant");
   showWaiting(reply);
 
+  stopper = new AbortController();
   try {
     const resp = await api(`/api/chats/${chatId}/messages`, {
       method: "POST",
+      signal: stopper.signal,
       body: JSON.stringify({ content: text, attachments: attachments.map((f) => f.id) }),
     });
     if (!resp.ok) {
@@ -46,9 +56,13 @@ async function sendMessage(text, attachments) {
     }
     await readStream(resp, reply, { onTitle: setTitle, onComputer: hooks.onComputer });
   } catch {
-    reply.msg.querySelector(".thinking")?.remove();
-    reply.msg.className = "msg error";
-    reply.bubble.textContent = "Connection lost. Please try again.";
+    if (stopper.signal.aborted) {
+      showStopped(reply);
+    } else {
+      reply.msg.querySelector(".thinking")?.remove();
+      reply.msg.className = "msg error";
+      reply.bubble.textContent = "Connection lost. Please try again.";
+    }
   } finally {
     setReplying(false);
   }
@@ -56,7 +70,7 @@ async function sendMessage(text, attachments) {
 
 els.composer.addEventListener("submit", (e) => {
   e.preventDefault();
-  if (els.send.disabled) return;
+  if (state.replying || els.send.disabled) return;  // Enter must not stop a reply by accident
   const text = els.input.value.trim();
   const attachments = state.pending;
   state.pending = [];
@@ -64,6 +78,12 @@ els.composer.addEventListener("submit", (e) => {
   els.input.value = "";
   autoGrow();
   sendMessage(text, attachments);
+});
+
+els.send.addEventListener("click", (e) => {
+  if (!state.replying) return;
+  e.preventDefault();
+  stopper?.abort();
 });
 
 els.input.addEventListener("input", () => {
