@@ -70,6 +70,29 @@ SNAPSHOT_JS = """() => {
 }"""
 
 
+# The text on screen right now, once the page is scrolled: the start of the page is
+# what the model has already read, and "scroll down" must show it something new.
+ON_SCREEN_JS = """(limit) => {
+  const lines = [], height = innerHeight, range = document.createRange();
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let chars = 0;
+  for (let node = walker.nextNode(); node && chars < limit; node = walker.nextNode()) {
+    const text = node.textContent.trim().replace(/\\s+/g, ' ');
+    const el = node.parentElement;
+    if (!text || !el || ['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(el.tagName)) continue;
+    range.selectNodeContents(node);
+    const box = range.getBoundingClientRect();
+    if (box.height === 0 || box.bottom <= 0 || box.top >= height) continue;
+    const style = getComputedStyle(el);
+    if (style.visibility === 'hidden' || style.display === 'none') continue;
+    lines.push(text);
+    chars += text.length;
+  }
+  const most = Math.max(0, document.documentElement.scrollHeight - height);
+  return {y: Math.round(scrollY), most: Math.round(most), text: lines.join('\\n').slice(0, limit)};
+}"""
+
+
 class Browser:
     """One Chromium tab, shared by the agent and the user's live view."""
 
@@ -196,7 +219,13 @@ class Browser:
     async def snapshot(self) -> str:
         await self.page.wait_for_load_state("domcontentloaded")
         elements = await self.page.evaluate(SNAPSHOT_JS)
-        text = (await self.page.inner_text("body"))[:TEXT_CHARS]
+        seen = await self.page.evaluate(ON_SCREEN_JS, TEXT_CHARS)
+        if seen["y"] > 0:
+            where = "the bottom of the page" if seen["y"] >= seen["most"] - 2 else \
+                f"{round(100 * seen['y'] / max(1, seen['most']))}% down the page"
+            heading, text = f"Page text (on screen now, {where})", seen["text"]
+        else:
+            heading, text = "Page text (start)", (await self.page.inner_text("body"))[:TEXT_CHARS]
         frames = await self.page.evaluate(FRAMES_JS)
         hidden = (
             f"\n\n{frames} embedded frame(s) on this page (a player, a widget, a preview): what's inside "
@@ -205,7 +234,7 @@ class Browser:
         )
         return (
             f"URL: {self.page.url}\nTitle: {await self.page.title()}\n\n"
-            f"Page text (start):\n{text}\n\nInteractive elements:\n{elements or '(none)'}{hidden}"
+            f"{heading}:\n{text}\n\nInteractive elements:\n{elements or '(none)'}{hidden}"
         )
 
     async def element(self, ref: int):
@@ -406,7 +435,14 @@ async def select(body: Select):
 @app.post("/browser/scroll")
 async def scroll(body: Scroll):
     distance = -600 if body.direction == "up" else 600
-    return await act(lambda: browser.page.mouse.wheel(0, distance))
+
+    async def run():
+        # From the middle of the page: a wheel turned at the corner, where the pointer
+        # starts, did nothing the first time. Then a moment for the page to move.
+        await browser.page.mouse.move(VIEWPORT["width"] / 2, VIEWPORT["height"] / 2)
+        await browser.page.mouse.wheel(0, distance)
+        await asyncio.sleep(0.4)
+    return await act(run)
 
 
 @app.post("/browser/back")
