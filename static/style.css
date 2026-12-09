@@ -64,6 +64,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
   display: inline-block; width: 26px; height: 26px; margin-left: 8px; background: var(--text);
   -webkit-mask: url(icons/logo.svg) center / contain no-repeat; mask: url(icons/logo.svg) center / contain no-repeat;
 }
+/* The name with the logo as its first letter; the rest in Courgette (SIL Open Font
+   License), the closest match to the logo's hand. The file holds only these letters. */
+@font-face { font-family: "Wordmark"; src: url(fonts/courgette-wordmark.woff2) format("woff2"); font-display: block; }
+.wordmark {
+  display: inline-flex; align-items: baseline; margin-left: 8px;
+  font-family: "Wordmark", cursive; font-size: 1.35rem; line-height: 1; color: var(--text); user-select: none;
+}
+.wordmark .logo { width: 1.15em; height: 1.15em; margin: 0 -0.25em 0 -0.12em; transform: translateY(0.14em); }
 .login-card .logo { width: 64px; height: 64px; margin: 0 0 12px; }
 /* An icon button; "wide" ones carry a label, hidden when the sidebar is collapsed. */
 .side-btn {
@@ -89,7 +97,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 @media (min-width: 761px) {
   .layout.collapsed .sidebar { width: 58px; }
   .layout.collapsed .side-top { justify-content: center; }
-  .layout.collapsed .side-top .logo { display: none; }
+  .layout.collapsed .side-top .wordmark { display: none; }
   .layout.collapsed .side-btn span, .layout.collapsed .search input,
   .layout.collapsed .chat-list, .layout.collapsed .account-name, .layout.collapsed .avatar { display: none; }
   .layout.collapsed .search { cursor: pointer; }
