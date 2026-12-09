@@ -58,7 +58,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
   background: var(--panel); border-right: 1px solid var(--border); padding: 10px;
   transition: width 0.15s ease;
 }
-.side-top { display: flex; justify-content: flex-end; margin-bottom: 6px; }
+.side-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+/* The logo, drawn as a mask so it takes the text colour: black on light, light on dark. */
+.logo {
+  display: inline-block; width: 26px; height: 26px; margin-left: 8px; background: var(--text);
+  -webkit-mask: url(icons/logo.svg) center / contain no-repeat; mask: url(icons/logo.svg) center / contain no-repeat;
+}
+.login-card .logo { width: 64px; height: 64px; margin: 0 0 12px; }
 /* An icon button; "wide" ones carry a label, hidden when the sidebar is collapsed. */
 .side-btn {
   display: flex; align-items: center; gap: 10px; padding: 8px; border: 0; border-radius: 10px;
@@ -83,6 +89,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 @media (min-width: 761px) {
   .layout.collapsed .sidebar { width: 58px; }
   .layout.collapsed .side-top { justify-content: center; }
+  .layout.collapsed .side-top .logo { display: none; }
   .layout.collapsed .side-btn span, .layout.collapsed .search input,
   .layout.collapsed .chat-list, .layout.collapsed .account-name, .layout.collapsed .avatar { display: none; }
   .layout.collapsed .search { cursor: pointer; }
