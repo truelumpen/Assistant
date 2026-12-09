@@ -88,8 +88,18 @@ ON_SCREEN_JS = """(limit) => {
     lines.push(text);
     chars += text.length;
   }
-  const most = Math.max(0, document.documentElement.scrollHeight - height);
-  return {y: Math.round(scrollY), most: Math.round(most), text: lines.join('\\n').slice(0, limit)};
+  // What scrolls is the window, or on some sites (LinkedIn) a panel inside the page:
+  // the nearest scrolling box around whatever is in the middle of the screen.
+  let box = document.scrollingElement || document.documentElement;
+  for (let el = document.elementFromPoint(innerWidth / 2, height / 2); el && el !== document.body; el = el.parentElement) {
+    const flow = getComputedStyle(el).overflowY;
+    if ((flow === 'auto' || flow === 'scroll') && el.scrollHeight > el.clientHeight + 50 && el.clientHeight > height / 2) {
+      if (el.scrollTop > box.scrollTop) box = el;
+      break;
+    }
+  }
+  const most = Math.max(0, box.scrollHeight - box.clientHeight);
+  return {y: Math.round(box.scrollTop), most: Math.round(most), text: lines.join('\\n').slice(0, limit)};
 }"""
 
 
