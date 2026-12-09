@@ -92,7 +92,7 @@ async def run_turn(
                 # The GPU slot is held only while the model generates, never while a tool
                 # runs or an approval waits, so one slow user can't block everyone else.
                 async with llm.gate.slot():
-                    async for kind, value in llm.stream_chat(messages, schemas):
+                    async for kind, value in llm.stream_chat(messages, schemas, think=bool(user.get("reasoning"))):
                         if kind == "text":
                             if not text and said_something:
                                 yield {"type": "token", "text": "\n\n"}

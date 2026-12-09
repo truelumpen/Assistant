@@ -183,6 +183,7 @@ async def delete_account(request: Request, user: dict = Depends(current_user)):
 
 class UserSettings(BaseModel):
     full_access: bool | None = None
+    reasoning: bool | None = None
     default_prompt: str | None = Field(default=None, max_length=2000)
     timezone: str | None = Field(default=None, max_length=64)
 

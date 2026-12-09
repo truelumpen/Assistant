@@ -71,16 +71,22 @@ class ReplyCutOff(RuntimeError):
 SAMPLING = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "presence_penalty": 0}
 
 
-async def stream_chat(messages: list[dict], tools: list[dict]) -> AsyncIterator[tuple[str, object]]:
+async def stream_chat(
+    messages: list[dict], tools: list[dict], think: bool = False
+) -> AsyncIterator[tuple[str, object]]:
     """Yields ("text", str) as the reply is generated, ("tool_call", dict) when the
     model asks to use a tool (Ollama sends each call whole, in one chunk), and
-    ("done", dict) at the end."""
+    ("done", dict) at the end.
+
+    With `think` the model reasons before it answers. That reasoning arrives in a
+    field of its own, which is not read here: it is never shown and never sent
+    back, so it costs time but no room in later prompts."""
     payload = {
         "model": settings.model,
         "messages": messages,
         "tools": tools,
         "stream": True,
-        "think": False,  # skip the hidden reasoning pass: faster replies
+        "think": think,  # off by default: the reasoning pass makes every step slower
         "options": {"num_ctx": settings.num_ctx, **SAMPLING},
     }
     # Generous read timeout: a cold model can take a while to load into VRAM.

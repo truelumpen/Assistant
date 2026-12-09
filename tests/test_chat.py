@@ -1,7 +1,7 @@
 import json
 
 from app import llm
-from app.auth import current_user
+from app.auth import current_user, load_user
 from app.chat import LOOK_IT_UP
 from app.main import app
 from tests.conftest import make_user
@@ -101,7 +101,7 @@ def test_busy_gpu_is_refused_without_saving(client, alice, fake_model, monkeypat
 
 
 def test_model_failure_reports_error(client, alice, monkeypatch):
-    async def broken(messages, tools):
+    async def broken(messages, tools, think=False):
         raise ConnectionError("ollama down")
         yield  # makes this an async generator
 
@@ -235,3 +235,14 @@ def test_a_browsing_turn_offers_no_page_reading_tools(client, alice, fake_model,
     assert "browser_open" in fake_model.tool_names[-1] and "web_search" not in fake_model.tool_names[-1]
     client.post(f"/api/chats/{chat['id']}/messages", json={"content": "What's new in AI?"})
     assert "web_search" in fake_model.tool_names[-1]
+
+
+def test_reasoning_setting_reaches_the_model(client, alice, fake_model):
+    chat = client.post("/api/chats").json()
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Hi"})
+    assert fake_model.think is False  # fast responses unless asked
+
+    assert client.put("/api/settings", json={"reasoning": True}).json() == {"reasoning": True}
+    alice.update(load_user(alice["id"]))  # the fixture's copy is read once; real requests reload it
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Hi again"})
+    assert fake_model.think is True

@@ -15,6 +15,7 @@ test user 999, so nobody's real chats or cloud computer are touched.
 import asyncio
 import json
 import logging
+import os
 import secrets
 import sys
 import time
@@ -386,6 +387,8 @@ def run(groups: set[str]) -> str:
                 "VALUES (?, 'evals', 'evals@example.com', 'Alex', 1, ?)",
                 (USER_ID, TIMEZONE),
             )
+            # REASONING=1 runs every case with the reasoning pass on, to compare the two modes.
+            db.execute("UPDATE users SET reasoning = ? WHERE id = ?", (os.environ.get("REASONING") == "1", USER_ID))
         # Fresh on every request: cases change the user's settings.
         app.dependency_overrides[current_user] = lambda: load_user(USER_ID)
         for case in cases:

@@ -63,7 +63,8 @@ class FakeModel:
         self.seen: list[list[dict]] = []  # the messages sent on each call
         self.tool_names: list[list[str]] = []  # the tools offered on each call
 
-    async def stream_chat(self, messages, tools):
+    async def stream_chat(self, messages, tools, think=False):
+        self.think = think
         self.seen.append([dict(m) for m in messages])
         self.tool_names.append([t["function"]["name"] for t in tools])
         for item in self.rounds.pop(0) if self.rounds else ["Hello", " there", "!"]:

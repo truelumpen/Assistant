@@ -103,7 +103,9 @@ def init_db() -> None:
         # Columns added after the first release: CREATE TABLE IF NOT EXISTS skips existing tables.
         added = {
             "messages": ["trace TEXT"],
-            "users": ["default_prompt TEXT NOT NULL DEFAULT ''", "timezone TEXT NOT NULL DEFAULT 'UTC'"],
+            "users": ["default_prompt TEXT NOT NULL DEFAULT ''", "timezone TEXT NOT NULL DEFAULT 'UTC'",
+                      # 0: fast responses, 1: the model reasons before each step
+                      "reasoning INTEGER NOT NULL DEFAULT 0"],
             "tasks": ["chat_id INTEGER"],
         }
         for table, wanted in added.items():

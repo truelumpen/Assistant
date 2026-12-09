@@ -8,6 +8,8 @@ import { els, state } from "./state.js";
 async function openSettings() {
   const access = state.me.full_access ? "full" : "ask";
   document.querySelector(`input[name="access"][value="${access}"]`).checked = true;
+  const reasoning = state.me.reasoning ? "complex" : "fast";
+  document.querySelector(`input[name="reasoning"][value="${reasoning}"]`).checked = true;
   document.querySelector(`input[name="theme"][value="${theme()}"]`).checked = true;
   els.defaultPrompt.value = state.me.default_prompt || "";
   els.promptSaved.hidden = true;
@@ -101,6 +103,12 @@ els.notify.onclick = async () => {
 document.querySelectorAll('input[name="access"]').forEach((radio) => {
   radio.onchange = async () => {
     await saveSettings({ full_access: radio.value === "full" });
+  };
+});
+
+document.querySelectorAll('input[name="reasoning"]').forEach((radio) => {
+  radio.onchange = async () => {
+    await saveSettings({ reasoning: radio.value === "complex" });
   };
 });
 

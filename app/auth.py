@@ -67,7 +67,7 @@ def load_user(user_id: int) -> dict | None:
     """The user as the rest of the app sees them, or None if there's no such user."""
     with get_db() as db:
         row = db.execute(
-            "SELECT id, email, name, picture, full_access, default_prompt, timezone "
+            "SELECT id, email, name, picture, full_access, default_prompt, timezone, reasoning "
             "FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
