@@ -444,7 +444,9 @@ async def select(body: Select):
 
 @app.post("/browser/scroll")
 async def scroll(body: Scroll):
-    distance = -600 if body.direction == "up" else 600
+    # Under half a screen per scroll: at 600 the page jumped too far for someone
+    # watching to follow.
+    distance = -300 if body.direction == "up" else 300
 
     async def run():
         # From the middle of the page: a wheel turned at the corner, where the pointer
