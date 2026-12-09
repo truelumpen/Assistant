@@ -32,7 +32,7 @@ async def call(user: dict, method: str, path: str, body: dict | None = None) -> 
 async def _browser(user: dict, path: str, body: dict | None = None) -> str:
     result = await call(user, "POST" if body is not None else "GET", f"browser/{path}", body)
     if not result["ok"]:
-        raise RuntimeError(result["text"])
+        raise RuntimeError(result["text"].removeprefix("Error: "))  # the agent adds its own "Error:"
     return result["text"]
 
 

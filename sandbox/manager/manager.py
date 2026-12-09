@@ -29,7 +29,10 @@ NETWORK = os.environ["COMPUTER_NETWORK"]  # the internal network the computers l
 PROXY_URL = os.environ["PROXY_URL"]
 # The browser's clock matches where the server's IP address is (see the computer's daemon).
 BROWSER_TIMEZONE = os.environ.get("BROWSER_TIMEZONE", "America/Chicago")
-MAX_RUNNING = int(os.environ.get("MAX_COMPUTERS", "4"))
+MAX_RUNNING = int(os.environ.get("MAX_COMPUTERS", "3"))
+# Measured: at 1g the kernel killed the tab on LinkedIn 20 times in one chat (a profile
+# page plus the browser itself passes 1 GB). 3 computers at 3g fit the server's 16 GB.
+MEMORY = os.environ.get("COMPUTER_MEMORY", "3g")
 IDLE_SECONDS = int(os.environ.get("IDLE_SECONDS", "900"))
 
 LABEL = "assistant.computer"
@@ -82,7 +85,8 @@ def launch(user_id: int) -> None:
         read_only=True,                     # the system files can't be changed...
         tmpfs={"/tmp": "size=256m"},        # ...only /tmp and the user's home
         shm_size="512m",                    # Chromium needs shared memory
-        mem_limit="1g",
+        mem_limit=MEMORY,
+        memswap_limit=MEMORY,               # no swap on top: a runaway page is stopped, not left to thrash the disk
         nano_cpus=1_000_000_000,            # one CPU
         pids_limit=512,                     # no fork bombs
         cap_drop=["ALL"],

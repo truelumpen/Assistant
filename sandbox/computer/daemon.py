@@ -136,6 +136,12 @@ class Browser:
         self.crashed = False
         self._watch(self.page)
         await self._start_screencast()
+        if old.url.startswith("http"):
+            # Back to where it was: left on a blank tab, the model took the page for empty.
+            try:
+                await self.page.goto(old.url, timeout=30000)
+            except Exception as exc:
+                print(f"couldn't reopen {old.url}: {str(exc).splitlines()[0]}", flush=True)
         if not old.is_closed():
             # Not awaited: closing a dead tab can take forever, and nothing depends on it.
             asyncio.ensure_future(old.close())
@@ -287,6 +293,16 @@ async def act(action) -> dict:
             text = await browser.snapshot()
         return {"ok": True, "text": text}
     except Exception as exc:
+        if "crashed" in str(exc):
+            # The tab died under this action (usually out of memory). Say what happened
+            # and put the page back, so the next call starts from something real.
+            browser.crashed = True
+            try:
+                await browser.revive()
+            except Exception as again:
+                print(f"couldn't replace the crashed tab: {str(again).splitlines()[0]}", flush=True)
+            return {"ok": False, "text": "Error: the browser tab crashed, so this didn't happen. The page was "
+                                         f"opened again ({browser.page.url}): call browser_read, then retry once."}
         # Playwright errors carry a long call log; the first line is what matters.
         return {"ok": False, "text": f"Error: {str(exc).splitlines()[0]}"}
 
