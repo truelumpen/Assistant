@@ -14,6 +14,8 @@ from app.plugins.registry import PLUGINS, groups_for
 from app.tools.base import Tool
 
 RECENT_REPLIES = 2  # plugins used in this many earlier replies stay loaded
+# A browsing request that also wants the cloud computer's terminal says so.
+SHELL_WORDS = re.compile(r"\bterminal|\bcommand|\bshell\b|\bscript|\binstall|\brun\b|\bbash\b|\bpython\b", re.IGNORECASE)
 GUIDES = "<<tool guides>>"  # where in the system prompt the loaded plugins' guides go
 
 
@@ -23,6 +25,7 @@ class Toolbox:
         self.browsing = browsing
         group_of = {t.name: g for g, tools in self.groups.items() for t in tools}
         request = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
+        self.wants_shell = bool(SHELL_WORDS.search(request))
         self.loaded = {
             g for g in self.groups
             if g not in PLUGINS or not PLUGINS[g].cues
@@ -38,6 +41,11 @@ class Toolbox:
             # Told not to, qwen still read pages with these instead of the browser.
             tools.pop("web_search", None)
             tools.pop("open_page", None)
+            if not self.wants_shell:
+                # Measured: asked to open a site on the cloud computer, qwen ran
+                # `xdg-open` in its terminal in 2 of 12 tries, found no browser there,
+                # and still said the page was open.
+                tools.pop("run_command", None)
         if self.unloaded():
             tools["use_tools"] = self.catalog_tool()
         return tools

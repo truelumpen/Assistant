@@ -87,3 +87,14 @@ def test_a_long_task_keeps_its_latest_steps_whole_and_its_request(monkeypatch):
     assert sum(map(agent.tokens, messages)) <= 1000
     assert "earlier steps of this task were removed" in messages[2]["content"]
     assert messages[3]["role"] == "assistant" and messages[-1]["content"].startswith("result 11")
+
+
+def test_a_browsing_request_gets_the_browser_not_the_terminal(client, alice, fake_model, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "computer_manager_url", "http://manager")
+    chat = client.post("/api/chats").json()
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Using cloud computer open LinkedIn.com"})
+    assert "browser_open" in fake_model.tool_names[-1] and "run_command" not in fake_model.tool_names[-1]
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "On the cloud computer run the command ls"})
+    assert "run_command" in fake_model.tool_names[-1]
