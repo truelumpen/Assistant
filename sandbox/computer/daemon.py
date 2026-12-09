@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
 from pydantic import BaseModel
 
@@ -173,7 +174,7 @@ class Browser:
             # Back to where it was: left on a blank tab, the model took the page for empty.
             try:
                 await self.page.goto(old.url, timeout=30000)
-            except Exception as exc:
+            except PlaywrightError as exc:  # the site is down, or too slow: a blank tab is still usable
                 print(f"couldn't reopen {old.url}: {str(exc).splitlines()[0]}", flush=True)
         if not old.is_closed():
             # Not awaited: closing a dead tab can take forever, and nothing depends on it.
@@ -207,7 +208,7 @@ class Browser:
             url = popup.url
             await popup.close()
             await self.page.goto(url)
-        except Exception as exc:  # the popup closed itself, or its page wouldn't load
+        except PlaywrightError as exc:  # the popup closed itself, or its page wouldn't load
             print(f"popup not adopted: {str(exc).splitlines()[0]}", flush=True)
 
     async def _start_screencast(self):
@@ -259,7 +260,7 @@ class Browser:
         """Gives a click or submit a moment to load whatever it triggers."""
         try:
             await self.page.wait_for_load_state("networkidle", timeout=5000)
-        except Exception:
+        except PlaywrightError:
             pass  # pages that never go quiet (chat widgets, ads) are fine as they are
 
 
@@ -338,7 +339,7 @@ async def act(action) -> dict:
             browser.crashed = True
             try:
                 await browser.revive()
-            except Exception as again:
+            except PlaywrightError as again:  # still reported to the model, in the reply below
                 print(f"couldn't replace the crashed tab: {str(again).splitlines()[0]}", flush=True)
             return {"ok": False, "text": "Error: the browser tab crashed, so this didn't happen. The page was "
                                          f"opened again ({browser.page.url}): call browser_read, then retry once."}

@@ -19,7 +19,10 @@ else els.avatar.hidden = true;
 updateSendButton();
 // Reminders run on the user's clock: keep their timezone up to date (it changes when they travel).
 const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-if (timezone && timezone !== me.timezone) saveSettings({ timezone }).catch(() => {});
+if (timezone && timezone !== me.timezone) {
+  // Nothing for the user to do if this fails: the old timezone stays, and the next visit tries again.
+  saveSettings({ timezone }).catch((err) => console.warn("Couldn't save the timezone:", err));
+}
 await loadChats();
 // "?chat=12" opens that chat (the mini window uses it).
 const chatId = Number(new URLSearchParams(location.search).get("chat"));

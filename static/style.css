@@ -18,7 +18,6 @@
   --track: light-dark(#d4d4d8, #3b3b42);
   --switch-on: light-dark(#111111, #5b8def);
   --raised: light-dark(#ffffff, #34343a);
-  --shine: light-dark(#d4d4d8, #e6e6ea);
   --shade: light-dark(rgb(0 0 0 / 0.3), rgb(0 0 0 / 0.6));
   --radius: 18px;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -178,14 +177,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .msg.notice .bubble { color: var(--muted); font-style: italic; }
 .msg.error .bubble { color: var(--danger); }
 
-/* "Thinking…" with a light sweeping across the text while the model works. */
+/* "Thinking…" fades in and out while the model works, so a long wait doesn't look frozen. */
 .thinking {
-  display: inline-block; padding: 2px 0 8px; font-size: 0.95rem; font-weight: 500;
-  background: linear-gradient(90deg, var(--muted) 0%, var(--muted) 40%, var(--shine) 50%, var(--muted) 60%, var(--muted) 100%);
-  background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
-  animation: shimmer 1.6s linear infinite;
+  display: inline-block; padding: 2px 0 8px; font-size: 0.95rem; font-weight: 500; color: var(--muted);
+  /* fixmyslop-ignore[ui/gimmick-animation] shows a state: the model is working */
+  animation: pulse 1.6s infinite;
 }
-@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
 .msg.assistant .bubble:empty { display: none; }
 
 .composer {
@@ -202,8 +199,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
   border: 0; border-radius: 50%; background: none; color: var(--muted);
 }
 .tool-btn:hover { background: var(--panel); color: var(--text); }
+/* fixmyslop-ignore[ui/gimmick-animation] shows a state: the recording is being transcribed */
 .tool-btn.transcribing { opacity: 0.4; pointer-events: none; animation: pulse 1s infinite; }
 @keyframes pulse { 50% { opacity: 0.15; } }
+@media (prefers-reduced-motion: reduce) {
+  .thinking, .tool-btn.transcribing { animation: none; }
+}
 
 /* Voice recording: live volume bars between cancel and done. */
 .recorder { align-items: center; }

@@ -198,8 +198,14 @@ class UserSettings(BaseModel):
 def update_settings(body: UserSettings, user: dict = Depends(current_user)):
     changes = body.model_dump(exclude_none=True)  # only what was sent
     with get_db() as db:
-        for column, value in changes.items():  # column names come from the model above, not the client
-            db.execute(f"UPDATE users SET {column} = ? WHERE id = ?", (value, user["id"]))
+        # One fixed statement: a setting that wasn't sent is NULL here and keeps its value.
+        db.execute(
+            "UPDATE users SET full_access = COALESCE(:full_access, full_access), "
+            "reasoning = COALESCE(:reasoning, reasoning), "
+            "default_prompt = COALESCE(:default_prompt, default_prompt), "
+            "timezone = COALESCE(:timezone, timezone) WHERE id = :id",
+            {**body.model_dump(), "id": user["id"]},
+        )
     return changes
 
 

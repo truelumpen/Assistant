@@ -35,7 +35,8 @@ function icon(id) {
     stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[id] ?? ICONS.default}</svg>`;
   const el = document.createElement("span");
   el.className = "plugin-icon";
-  el.innerHTML = svg; // our own constant markup, never user text
+  // fixmyslop-ignore[sec/raw-html] our own constant markup, never user text
+  el.innerHTML = svg;
   return el;
 }
 

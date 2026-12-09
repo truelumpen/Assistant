@@ -50,6 +50,7 @@ export function addMessage(role, text = "", steps = [], attachments = []) {
   stepList.className = "steps";
   const bubble = document.createElement("div");
   bubble.className = "bubble";
+  // fixmyslop-ignore[sec/raw-html] renderMarkdown returns DOMPurify-sanitized HTML
   if (role === "assistant") bubble.innerHTML = renderMarkdown(text);
   else bubble.textContent = text;
   msg.append(stepList, bubble);
@@ -245,6 +246,7 @@ export async function readStream(resp, { msg, stepList, bubble }, { onTitle, onC
       } else if (event.type === "token") {
         setThinking(msg, false);
         reply += event.text;
+        // fixmyslop-ignore[sec/raw-html] renderMarkdown returns DOMPurify-sanitized HTML
         bubble.innerHTML = renderMarkdown(reply);
         scrollToBottom();
       } else if (event.type === "tool_start") {

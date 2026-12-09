@@ -7,6 +7,7 @@ model reads. Images are passed to the model as they are.
 
 import asyncio
 import io
+import json
 import secrets
 from pathlib import Path
 
@@ -113,8 +114,9 @@ def delete_files(user_id: int, ids) -> None:
         return
     with get_db() as db:
         rows = db.execute(
-            f"DELETE FROM uploads WHERE user_id = ? AND id IN ({','.join('?' * len(ids))}) RETURNING id",
-            (user_id, *ids),
+            # The ids travel as one JSON list, so the statement is the same text for any number of them.
+            "DELETE FROM uploads WHERE user_id = ? AND id IN (SELECT value FROM json_each(?)) RETURNING id",
+            (user_id, json.dumps(ids)),
         ).fetchall()
     for row in rows:
         (upload_dir() / row["id"]).unlink(missing_ok=True)
@@ -143,8 +145,8 @@ def get_uploads(user_id: int, ids: list[str]) -> list[dict]:
         return []
     with get_db() as db:
         rows = db.execute(
-            f"SELECT * FROM uploads WHERE user_id = ? AND id IN ({','.join('?' * len(ids))})",
-            (user_id, *ids),
+            "SELECT * FROM uploads WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))",
+            (user_id, json.dumps(ids)),
         ).fetchall()
     by_id = {r["id"]: dict(r) for r in rows}
     return [by_id[i] for i in ids if i in by_id]
