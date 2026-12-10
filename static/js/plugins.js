@@ -22,7 +22,7 @@ const LOGOS = {
 function icon(id) {
   if (LOGOS[id]) {
     const el = document.createElement("span");
-    el.className = "plugin-icon logo";
+    el.className = "plugin-icon brand";  // not "logo": that class is the app's own logo, drawn as a mask
     const img = document.createElement("img");
     img.src = `/static/icons/${LOGOS[id]}`;
     img.alt = "";
