@@ -53,3 +53,26 @@ def test_notion_reads_blocks_as_markdownish_text(fake_api):
     ]}
     assert asyncio.run(notion.notion_read_page(USER, "p1")) == "# Plan\n- Ship it"
     assert calls[0].headers["notion-version"] == notion.VERSION
+
+
+def test_notion_refuses_a_page_that_would_lose_text_instead_of_cutting_it(monkeypatch):
+    from app.plugins import notion
+
+    sent = []
+
+    async def fake_notion(user, method, path, **kwargs):
+        sent.append(kwargs["json"])
+        return {"url": "https://notion.example/page"}
+
+    monkeypatch.setattr(notion, "_notion", fake_notion)
+    create = lambda content: asyncio.run(notion.notion_create_page({"id": 1}, "parent", "Title", content))  # noqa: E731
+
+    too_long = create("x" * 2001)
+    assert too_long.startswith("Not created") and "2001 characters" in too_long
+    too_many = create("\n".join(["y"] * 101))
+    assert too_many.startswith("Not created") and "101 paragraphs" in too_many
+    assert sent == []  # nothing was written: no half page
+
+    assert create("x" * 2000 + "\n\n" + "\n".join(["y"] * 99)) == "Created: https://notion.example/page"
+    blocks = sent[0]["children"]
+    assert len(blocks) == 100 and len(blocks[0]["paragraph"]["rich_text"][0]["text"]["content"]) == 2000

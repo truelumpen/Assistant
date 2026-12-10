@@ -231,19 +231,6 @@ def test_a_connector_cannot_replace_a_built_in_tool(client, alice, monkeypatch):
     assert registry.tools_for(alice)["web_search"].always_ask is False
 
 
-def test_a_connector_is_checked_again_on_every_call(monkeypatch):
-    from app.plugins import connectors
-
-    async def private(host):
-        return False
-
-    monkeypatch.setattr(connectors, "is_public", private)
-    tool = connectors._as_tool("Demo", "https://moved.example/mcp", None,
-                               {"name": "shout", "description": "", "input_schema": None})
-    with pytest.raises(ValueError, match="not on the public internet"):
-        asyncio.run(tool.run({}))
-
-
 def test_nat64_addresses_are_not_public(monkeypatch):
     from app.tools import web
 

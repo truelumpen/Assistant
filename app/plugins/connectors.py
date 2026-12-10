@@ -19,25 +19,62 @@ from mcp.client.streamable_http import streamable_http_client
 from app.db import get_db
 from app.plugins import store
 from app.tools.base import Tool
-from app.tools.web import is_public
+from app.tools.web import public_address
 
 MAX_TOOLS = 30  # a server offering hundreds of tools would crowd out the model's context
 RESULT_CHARS = 8_000
 
 
+class PublicOnly(httpx2.AsyncBaseTransport):
+    """Sends each request to an address that was looked up and checked for that
+    very request, and to no other.
+
+    Checking the name first and then letting the HTTP client look it up again
+    leaves a gap: the name can answer with a public address for the check and
+    with 127.0.0.1 a moment later (DNS rebinding). Here there is one lookup; the
+    request goes to that address, while the Host header and the TLS name stay the
+    server's own, so its certificate is still verified against its name.
+    Being the transport, this sees everything the MCP client sends: the first
+    call, reconnects, and any redirect it follows."""
+
+    def __init__(self, inner: httpx2.AsyncBaseTransport | None = None):
+        self._inner = inner or httpx2.AsyncHTTPTransport()
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        host = request.url.host
+        if request.url.scheme != "https":
+            raise httpx2.ConnectError("Connectors are only reached over https.", request=request)
+        address = await public_address(host)
+        if address is None:
+            raise httpx2.ConnectError("That address is not on the public internet.", request=request)
+        # A copy goes out: the caller's request keeps its name, which is what a
+        # redirect is resolved against and compared with.
+        pinned = httpx2.Request(
+            request.method, request.url.copy_with(host=address),
+            headers=request.headers,  # Host was set from the name, and stays
+            stream=request.stream, extensions={**request.extensions, "sni_hostname": host},
+        )
+        return await self._inner.handle_async_request(pinned)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
 @asynccontextmanager
 async def open_client(url: str, token: str | None):
     headers = {"Authorization": f"Bearer {token}"} if token else {}
-    async with httpx2.AsyncClient(headers=headers, timeout=30) as http:
+    async with httpx2.AsyncClient(headers=headers, timeout=30, transport=PublicOnly()) as http:
         async with Client(streamable_http_client(url, http_client=http)) as client:
             yield client
 
 
 async def check_url(url: str) -> None:
+    """A clear answer when a connector is added. What holds the line on every
+    request afterwards is the transport above."""
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname:
         raise ValueError("The connector URL must start with https://")
-    if not await is_public(parts.hostname):
+    if await public_address(parts.hostname) is None:
         raise ValueError("That address is not on the public internet.")
 
 
@@ -109,9 +146,7 @@ def tools_for(user_id: int) -> list[Tool]:
 
 def _as_tool(connector: str, url: str, token: str | None, spec: dict) -> Tool:
     async def run(user: dict, **args) -> str:
-        # Checked on every call, not only when added: the name could point at a public
-        # address that day and at this server's own network today (DNS rebinding).
-        await check_url(url)
+        # open_client connects only to public addresses, checked per request (PublicOnly).
         async with open_client(url, token) as client:
             result = await client.call_tool(spec["name"], args)
         text = "\n".join(getattr(part, "text", f"[{type(part).__name__}]") for part in result.content)

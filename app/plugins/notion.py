@@ -53,18 +53,30 @@ async def notion_read_page(user: dict, page_id: str) -> str:
     return text[:PAGE_CHARS]
 
 
+MAX_BLOCKS = 100         # Notion takes at most this many blocks in one call
+MAX_BLOCK_CHARS = 2000   # ...and this many characters in one paragraph
+
+
 async def notion_create_page(user: dict, parent_page_id: str, title: str, content: str = "") -> str:
-    paragraphs = [
-        {"object": "block", "type": "paragraph",
-         "paragraph": {"rich_text": [{"type": "text", "text": {"content": line[:2000]}}]}}
-        for line in content.split("\n") if line.strip()
-    ]
+    lines = [line for line in content.split("\n") if line.strip()]
+    # The user approved this text, all of it. If it doesn't fit, nothing is created:
+    # a page that quietly lost its end would be reported as "Created".
+    if len(lines) > MAX_BLOCKS:
+        return (f"Not created: {len(lines)} paragraphs, and a page takes at most {MAX_BLOCKS} here. "
+                "Shorten it or split it into several pages.")
+    if long := next((line for line in lines if len(line) > MAX_BLOCK_CHARS), None):
+        return (f"Not created: one paragraph is {len(long)} characters long, and the limit is "
+                f"{MAX_BLOCK_CHARS}. Break it into shorter paragraphs (one per line).")
     page = await _notion(
         user, "POST", "/pages",
         json={
             "parent": {"page_id": parent_page_id},
             "properties": {"title": {"title": [{"text": {"content": title}}]}},
-            "children": paragraphs[:100],  # Notion takes at most 100 blocks per call
+            "children": [
+                {"object": "block", "type": "paragraph",
+                 "paragraph": {"rich_text": [{"type": "text", "text": {"content": line}}]}}
+                for line in lines
+            ],
         },
     )
     return f"Created: {page.get('url')}"
@@ -87,7 +99,10 @@ TOOLS = [
     ),
     Tool(
         name="notion_create_page",
-        description="Create a Notion page inside another page. Content is plain text, one paragraph per line.",
+        description=(
+            "Create a Notion page inside another page. Content is plain text, one paragraph per line: "
+            "at most 100 paragraphs of at most 2,000 characters each."
+        ),
         parameters={
             "type": "object",
             "properties": {

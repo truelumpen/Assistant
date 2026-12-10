@@ -155,9 +155,9 @@ def mcp_server(monkeypatch):
     server = demo_server()
 
     async def public(host):
-        return True
+        return "93.184.216.34"
 
-    monkeypatch.setattr(connectors, "is_public", public)
+    monkeypatch.setattr(connectors, "public_address", public)
     monkeypatch.setattr(connectors, "open_client", lambda url, token: Client(server))
 
 
@@ -190,3 +190,93 @@ def test_connector_tool_names_are_safe():
 def test_every_plugin_tool_has_a_unique_name():
     names = [t.name for p in PLUGINS.values() for t in p.tools]
     assert len(names) == len(set(names))
+
+
+# ---------- Connectors connect only to the address that was checked ----------
+
+
+class Network:
+    """A fake network under the connector's transport: what DNS answers, and every
+    connection that was really attempted (address, Host header, TLS name)."""
+
+    def __init__(self, monkeypatch, answers: list):
+        import httpx2
+
+        self.answers, self.lookups, self.connections = answers, [], []
+
+        async def lookup(host):
+            self.lookups.append(host)
+            return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+        def server(request: httpx2.Request) -> httpx2.Response:
+            self.connections.append((request.url.host, request.headers["host"], request.extensions.get("sni_hostname")))
+            if request.url.path == "/old":
+                return httpx2.Response(307, headers={"location": "/mcp"})
+            return httpx2.Response(200, json={"ok": True})
+
+        monkeypatch.setattr(connectors, "public_address", lookup)
+        self.transport = connectors.PublicOnly(inner=httpx2.MockTransport(server))
+        # The connector's own client, as open_client builds it, on this network.
+        monkeypatch.setattr(connectors.httpx2, "AsyncHTTPTransport", lambda: httpx2.MockTransport(server))
+
+
+def test_a_connector_request_goes_to_the_checked_address_under_the_servers_name(monkeypatch):
+    import httpx2
+
+    net = Network(monkeypatch, ["93.184.216.34"])
+
+    async def go():
+        async with httpx2.AsyncClient(transport=net.transport, follow_redirects=True) as http:
+            return await http.post("https://mcp.example/old", json={})
+
+    assert asyncio.run(go()).status_code == 200
+    # Both hops (the redirect too) were looked up, and each went to the address just checked,
+    # with the server's own name for Host and for the certificate.
+    assert net.lookups == ["mcp.example", "mcp.example"]
+    assert net.connections == [("93.184.216.34", "mcp.example", "mcp.example")] * 2
+
+
+def test_a_name_that_moves_to_a_private_address_is_not_connected_to(monkeypatch):
+    """DNS rebinding: public when checked, this server's own network on the next lookup."""
+    import httpx2
+
+    net = Network(monkeypatch, ["93.184.216.34", None])  # None: not (only) public any more
+
+    async def go():
+        async with httpx2.AsyncClient(transport=net.transport) as http:
+            first = await http.post("https://mcp.example/mcp", json={})
+            with pytest.raises(httpx2.ConnectError, match="not on the public internet"):
+                await http.post("https://mcp.example/mcp", json={})  # the reconnect
+            return first
+
+    assert asyncio.run(go()).status_code == 200
+    assert net.connections == [("93.184.216.34", "mcp.example", "mcp.example")]  # the second never left
+
+
+def test_plain_http_is_refused_by_the_transport(monkeypatch):
+    import httpx2
+
+    net = Network(monkeypatch, ["93.184.216.34"])
+
+    async def go():
+        async with httpx2.AsyncClient(transport=net.transport) as http:
+            await http.get("http://mcp.example/mcp")
+
+    with pytest.raises(httpx2.ConnectError, match="https"):
+        asyncio.run(go())
+    assert net.connections == []
+
+
+def test_a_connector_tool_call_uses_that_transport(monkeypatch):
+    """The real path: the tool the model calls, through the MCP client, down to the network."""
+    net = Network(monkeypatch, [None])
+    tool = connectors._as_tool("Demo", "https://moved.example/mcp", None,
+                               {"name": "shout", "description": "", "input_schema": None})
+    with pytest.raises(Exception):  # noqa: B017  whatever the MCP client makes of a refused connection
+        asyncio.run(tool.run({}))
+    assert net.lookups and net.connections == []  # asked DNS, then connected nowhere
+
+    net.answers[:] = ["93.184.216.34"]
+    with pytest.raises(Exception):  # noqa: B017  the fake server is no MCP server; reaching it is the point
+        asyncio.run(tool.run({}))
+    assert net.connections and all(c == ("93.184.216.34", "moved.example", "moved.example") for c in net.connections)
