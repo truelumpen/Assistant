@@ -156,14 +156,14 @@ def test_a_message_too_long_for_the_window_is_cut_to_fit(monkeypatch):
     assert messages[0]["content"] == "rules"
 
 
-def test_an_unanswered_approval_is_forgotten_when_the_reply_is_dropped():
+def test_an_unanswered_approval_is_forgotten_when_the_reply_is_dropped(client, alice):
     async def run():
         async def act(user):
             return "done"
 
         tool = Tool(name="t", description="", parameters={}, run=act, label=lambda a: "T", risky=True)
         before = dict(approvals._pending)
-        events = agent.run_tool({"id": 1, "full_access": 0}, tool, "t", {})
+        events = agent.run_tool(alice, tool, "t", {})
         async for event in events:
             if event["type"] == "approval":
                 break

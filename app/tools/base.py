@@ -51,3 +51,27 @@ class Tool:
                 "parameters": self.parameters,
             },
         }
+
+
+def has_current_view(user: dict, family: str) -> bool:
+    """Whether the model chose the call now running while looking at a current
+    screenshot from this family of tools ("browser_" or "device_").
+
+    Judged from the reply's own messages (the agent passes them along as
+    user["messages"]), not from a clock: what counts is what this model, in this
+    turn, actually had in front of it. The picture must be the newest thing those
+    tools returned, still in the context (the agent drops screenshots the model
+    has acted on), and nothing of that family may have run since: an earlier
+    call of the same round has already changed the screen."""
+    messages = user.get("messages") or []
+    calling = max((i for i, m in enumerate(messages) if m["role"] == "assistant"), default=None)
+    if calling is None:
+        return False
+
+    def ours(m: dict) -> bool:
+        return m["role"] == "tool" and str(m.get("tool_name", "")).startswith(family)
+
+    if any(ours(m) for m in messages[calling + 1:]):
+        return False
+    newest = next((m for m in reversed(messages[:calling]) if ours(m)), None)
+    return bool(newest and newest.get("images"))

@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from app.auth import current_user
 from app.config import settings
-from app.plugins import computer, connectors, device, oauth, store
+from app.plugins import computer, connectors, device, oauth, store, telegram
 from app.plugins.registry import PLUGINS, describe, is_enabled, status
 
 router = APIRouter()
@@ -48,6 +48,11 @@ def disconnect(plugin_id: str, user: dict = Depends(current_user)):
     if plugin_id not in PLUGINS:
         raise HTTPException(status_code=404, detail="No such plugin")
     store.disconnect(user["id"], plugin_id)
+    # What was handed out before must not connect again: unused codes, queued jobs.
+    if plugin_id == "device":
+        device.unpair(user["id"])
+    elif plugin_id == "telegram":
+        device.forget_codes(telegram._codes, user["id"])
     return {"ok": True}
 
 
@@ -155,12 +160,32 @@ async def computer_view(request: Request, user: dict = Depends(computer_user)):
 
 @router.post("/api/computer/input")
 async def computer_input(request: Request, user: dict = Depends(computer_user)):
-    """The user taking over: a click, scroll or key press in the live view."""
+    """The user's click, scroll or key press in the live view, once they have taken over."""
+    require_json(request)
+    if not computer.human_input(user["id"]):
+        raise HTTPException(status_code=409, detail="Press Take over first.")
+    return await computer.call(user, "POST", "input", await request.json())
+
+
+def require_json(request: Request) -> None:
     # JSON only: a plain form post from another site (a "simple" request, sent
     # with the cookie) must not click and type in the user's cloud browser.
     if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
         raise HTTPException(status_code=415, detail="Send JSON")
-    return await computer.call(user, "POST", "input", await request.json())
+
+
+class TakeOver(BaseModel):
+    on: bool
+
+
+@router.post("/api/computer/takeover")
+def computer_takeover(body: TakeOver, request: Request, user: dict = Depends(computer_user)):
+    """Take over / Hand back. While the user has the browser, the assistant's
+    browser tools are refused (computer._drive), so it can't move the page under
+    their hands; it carries on only after they hand back."""
+    require_json(request)
+    computer.take_over(user["id"], body.on)
+    return {"taken_over": body.on}
 
 
 @router.delete("/api/computer")
@@ -203,8 +228,19 @@ def bridge_owner(authorization: str = Header(default="")) -> int:
 
 
 @router.get("/api/bridge/jobs")
-async def bridge_next_job(user_id: int = Depends(bridge_owner)):
-    return {"job": await device.next_job(user_id)}
+async def bridge_next_job(user_id: int = Depends(bridge_owner), authorization: str = Header(default="")):
+    job = await device.next_job(user_id)
+    # The token was checked up to 25 seconds ago, when the wait began. A computer
+    # disconnected since then gets no job.
+    if job and bridge_owner(authorization) != user_id:
+        raise HTTPException(status_code=401, detail="This computer isn't paired any more.")
+    return {"job": job}
+
+
+@router.get("/api/bridge/jobs/{job_id}")
+def bridge_job_wanted(job_id: str, user_id: int = Depends(bridge_owner)):
+    """Asked by the bridge while a command runs: is anyone still waiting for it?"""
+    return {"wanted": device.waiting_for(user_id, job_id)}
 
 
 class JobResult(BaseModel):

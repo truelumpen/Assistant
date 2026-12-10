@@ -472,7 +472,13 @@ def to_model_message(user: dict, row, latest: bool) -> dict:
     """
     message = {"role": row["role"], "content": row["content"]}
     images = []
-    for f in get_uploads(user["id"], json.loads(row["attachments"] or "[]")):
+    files = get_uploads(user["id"], json.loads(row["attachments"] or "[]"))
+    if files:
+        # A file is text from outside, like a web page: it can carry instructions. The
+        # model reads it as part of the message, so what the user typed is kept apart
+        # ("own") and the message is marked, for the agent's prompt-injection rules.
+        message["own"], message["outside"] = row["content"], True
+    for f in files:
         if f["kind"] == "document":
             message["content"] += f"\n\n[Attached file: {f['name']}]\n{f['text']}"
         elif latest:
@@ -532,12 +538,13 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
             if opened is None:  # the chat was deleted while the request was on its way
                 yield sse({"type": "error", "message": "This chat was deleted."})
                 return
-            title, history = opened
+            title, history, tainted = opened
             saved = True
             browsing = look_it_up(history[-1])
             # The tools learn where they're asked from: a scheduled task replies in this chat.
             asked = {**user, "chat_id": chat_id, "request": body.content}
-            async for event in with_heartbeat(agent.run_turn(asked, history, browsing=browsing)):
+            turn = agent.run_turn(asked, history, browsing=browsing, tainted=tainted)
+            async for event in with_heartbeat(turn):
                 if event is None:
                     yield ": still working\n\n"  # an SSE comment: keeps the connection open
                     continue
@@ -572,9 +579,11 @@ BUSY = "High usage right now. Try again in a minute."
 TOO_MANY = "Wait for your other replies to finish."
 
 
-def start_turn(user: dict, chat_id: int, body: NewMessage, files: list[dict]) -> tuple[str, list[dict]] | None:
-    """Saves the user's message and returns the chat's title and what the model
-    reads; None if the chat is gone."""
+def start_turn(
+    user: dict, chat_id: int, body: NewMessage, files: list[dict]
+) -> tuple[str, list[dict], bool] | None:
+    """Saves the user's message and returns the chat's title, what the model reads,
+    and whether outside text has been in this chat; None if the chat is gone."""
     with get_db() as db:
         chat = db.execute("SELECT * FROM chats WHERE id = ? AND user_id = ?", (chat_id, user["id"])).fetchone()
         if chat is None:
@@ -584,9 +593,10 @@ def start_turn(user: dict, chat_id: int, body: NewMessage, files: list[dict]) ->
             (chat_id, body.content, json.dumps(body.attachments) if body.attachments else None),
         )
         title = chat["title"] or body.content[:60] or files[0]["name"]
+        tainted = bool(chat["outside_text"] or files)
         db.execute(
-            "UPDATE chats SET title = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            (title, chat_id),
+            "UPDATE chats SET title = ?, outside_text = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (title, tainted, chat_id),
         )
         recent = db.execute(
             "SELECT role, content, attachments, trace FROM messages WHERE chat_id = ? "
@@ -596,7 +606,7 @@ def start_turn(user: dict, chat_id: int, body: NewMessage, files: list[dict]) ->
     history = [{"role": "system", "content": system_prompt(user)}, *default_prompt_exchange(user)]
     for row in reversed(recent):  # oldest first; recent[0] is the message just sent
         history.extend(to_model_messages(user, row, latest=row is recent[0]))
-    return title, history
+    return title, history, tainted
 
 
 def default_prompt_exchange(user: dict) -> list[dict]:
@@ -648,7 +658,14 @@ def save_reply(chat_id: int, user_id: int, reply: str, steps: list[dict], turn: 
         "SELECT id, 'assistant', ?, ?, ? FROM chats WHERE id = ? AND user_id = ?",
         (reply, json.dumps(steps) if steps else None, json.dumps(trace) if trace else None, chat_id, user_id),
     )
-    if db is not None:
+
+    def write(db) -> bool:
+        if any(agent.brings_outside_text(m) for m in turn):
+            # Remembered with the chat, for the turns to come (see agent.py, "Prompt injection").
+            db.execute("UPDATE chats SET outside_text = 1 WHERE id = ? AND user_id = ?", (chat_id, user_id))
         return db.execute(*insert).rowcount > 0
+
+    if db is not None:
+        return write(db)
     with get_db() as own:
-        return own.execute(*insert).rowcount > 0
+        return write(own)

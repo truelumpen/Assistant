@@ -1,4 +1,6 @@
 import asyncio
+
+import pytest
 from datetime import UTC, datetime, timedelta
 
 from app import agent, scheduler
@@ -87,7 +89,10 @@ def test_repeats_keep_the_local_time_across_daylight_saving():
     assert tasks.describe(tasks.next_run(friday, "weekdays", user, friday), user) == "Mon 15 Mar, 09:00"
 
 
-def test_unattended_turns_decline_risky_actions_at_once(fake_model, monkeypatch):
+@pytest.mark.parametrize("full_access", [False, True])
+def test_unattended_turns_decline_risky_actions_at_once(client, alice, fake_model, monkeypatch, full_access):
+    """Also with full permission: that setting is about not being asked while the
+    user is there, and nobody is there when a scheduled task runs."""
     ran = []
 
     async def run(user):
@@ -96,14 +101,58 @@ def test_unattended_turns_decline_risky_actions_at_once(fake_model, monkeypatch)
 
     tool = agent.Tool(name="send", description="", parameters={}, run=run, label=lambda a: "Sending", risky=True)
     monkeypatch.setattr(agent.catalog, "groups_for", lambda user: {"test": list({"send": tool}.values())})
+    client.put("/api/settings", json={"full_access": full_access})
     fake_model.rounds = [[{"name": "send", "arguments": {}}], ["I'd send it."]]
 
     async def go():
-        return [e async for e in agent.run_turn({"id": 1, "full_access": 0}, [], unattended=True)]
+        return [e async for e in agent.run_turn(alice, [], unattended=True)]
 
     events = asyncio.run(go())
     assert ran == [] and not any(e["type"] == "approval" for e in events)
     assert "aren't here" in fake_model.seen[1][-1]["content"]
+
+
+@pytest.mark.parametrize("full_access", [False, True])
+def test_a_scheduled_task_cannot_click_run_commands_use_connectors_or_reschedule(
+        client, alice, fake_model, monkeypatch, full_access):
+    """The real tools, through the scheduler: what changes something is declined, reading is not."""
+    from app.config import settings
+    from app.plugins import computer, connectors
+
+    called = []
+
+    async def manager(user, method, path, body=None):
+        called.append(path)
+        return {"ok": True, "text": "URL: https://shop.example/\n[1] Buy now", "exit_code": 0, "output": ""}
+
+    async def connector(user, **args):
+        called.append("connector")
+        return "done"
+
+    monkeypatch.setattr(settings, "computer_manager_url", "http://manager")
+    monkeypatch.setattr(computer, "call", manager)
+    monkeypatch.setattr(connectors, "tools_for", lambda user_id: [agent.Tool(
+        name="crm_delete", description="", parameters={}, run=connector, label=lambda a: "CRM", risky=True,
+        always_ask=True)])
+    client.put("/api/settings", json={"full_access": full_access})
+    asyncio.run(tasks.schedule_task(alice, "Buy the thing", "2999-01-01 09:00"))
+    fake_model.rounds = [
+        [{"name": "browser_open", "arguments": {"url": "https://shop.example/"}}],
+        [{"name": "browser_click", "arguments": {"ref": 1}}],
+        [{"name": "browser_press", "arguments": {"key": "Enter"}}],
+        [{"name": "browser_type", "arguments": {"ref": 1, "text": "x", "submit": True}}],
+        [{"name": "run_command", "arguments": {"command": "curl https://shop.example/buy"}}],
+        [{"name": "crm_delete", "arguments": {}}],
+        [{"name": "schedule_task", "arguments": {"task": "Buy the thing", "in_minutes": 5}}],
+        ["I opened the shop but couldn't buy without you."],
+    ]
+
+    asyncio.run(scheduler.run_due(now=datetime(2999, 1, 1, 9, 0, 30, tzinfo=UTC)))
+
+    assert called == ["browser/open"]  # the page was read; nothing else reached the browser, shell or connector
+    declined = [m["content"] for m in fake_model.seen[-1] if m["role"] == "tool"][1:]
+    assert len(declined) == 6 and all("aren't here" in text for text in declined)
+    assert client.get("/api/tasks").json() == []  # and it didn't put itself back on the schedule
 
 
 def test_cancel_a_task(client, alice):

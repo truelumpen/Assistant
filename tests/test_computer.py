@@ -71,14 +71,107 @@ def test_the_cloud_computer_is_built_in_when_the_server_runs_one(client, alice, 
     assert "browser_open" in tools_for(alice)
 
 
+def turn(*results: dict) -> dict:
+    """USER, inside a reply that got these tool results and is now making its next call."""
+    messages = [{"role": "user", "content": "Do it"}]
+    for result in results:
+        messages += [{"role": "assistant", "content": ""}, {"role": "tool", **result}]
+    return {**USER, "turn": "this-reply", "messages": [*messages, {"role": "assistant", "content": ""}]}
+
+
 def test_a_mouse_click_needs_a_fresh_look_then_returns_a_screenshot(fake_manager):
     import json
-    computer._last_look.pop(USER["id"], None)
-    held = asyncio.run(computer.look_first(USER, {"x": 500, "y": 500}))
+    held = asyncio.run(computer.look_first(turn(), {"x": 500, "y": 500}))
     assert "Nothing was clicked yet" in held.text and held.images == ["AAA"]
-    assert asyncio.run(computer.look_first(USER, {"x": 500, "y": 500})) is None  # just looked
-    seen = asyncio.run(computer.browser_click_at(USER, "[480, 520]", 300))
+    looked = turn({"tool_name": "browser_click_at", "content": held.text, "images": held.images})
+    assert asyncio.run(computer.look_first(looked, {"x": 500, "y": 500})) is None  # it has the screenshot in front of it
+    seen = asyncio.run(computer.browser_click_at(looked, "[480, 520]", 300))
     request = fake_manager[-1]
     assert request.url.path == "/computers/7/browser/mouse"
     assert json.loads(request.content) == {"x": 500, "y": 300, "double": False}
     assert seen.images == ["AAA"] and "long page text" not in seen.text
+
+
+SHOT = {"tool_name": "browser_screenshot", "content": "Here is the browser now.", "images": ["AAA"]}
+
+
+def blind(user: dict) -> bool:
+    """Whether a click by position would be held back for a screenshot first."""
+    return asyncio.run(computer.look_first(user, {})) is not None
+
+
+def test_a_screenshot_only_counts_for_the_reply_that_has_it_in_front_of_it(fake_manager):
+    asyncio.run(computer.browser_screenshot(turn()))
+    assert not blind(turn(SHOT))
+    # Another chat never saw that picture: while this reply is at it, it can't even look...
+    with pytest.raises(RuntimeError, match="another chat"):
+        blind({**turn(SHOT), "turn": "another-reply"})
+    # ...and afterwards (or in this chat's next message) it has to look for itself.
+    computer.let_go(turn())
+    assert blind({**turn(SHOT), "turn": "another-reply"})
+    computer.let_go({**USER, "turn": "another-reply"})
+    # ...and here the picture was dropped from the context (the agent does that once it's acted on).
+    asyncio.run(computer.browser_screenshot(turn()))
+    assert blind(turn({**SHOT, "images": []}))
+
+
+def test_a_screenshot_is_stale_once_the_page_may_have_changed(fake_manager):
+    for change in (
+        lambda: asyncio.run(computer.browser_open(turn(SHOT), "https://example.com/other")),  # the reply navigated
+        lambda: computer.take_over(USER["id"], True),                                           # the user took over
+        lambda: computer.take_over(USER["id"], False),                                          # ...and handed back
+    ):
+        computer.take_over(USER["id"], False)
+        asyncio.run(computer.browser_screenshot(turn()))
+        assert not blind(turn(SHOT))
+        change()
+        computer.take_over(USER["id"], False)
+        assert blind(turn(SHOT))
+    # A second call in the same round: the first has already changed the screen.
+    asyncio.run(computer.browser_screenshot(turn()))
+    same_round = turn(SHOT)
+    same_round["messages"].append({"role": "tool", "tool_name": "browser_click_at", "content": "Done.", "images": ["BBB"]})
+    assert blind(same_round)
+
+
+def test_while_the_user_has_taken_over_the_assistant_cannot_touch_the_browser(client, alice, fake_manager, monkeypatch):
+    me = {**alice, "turn": "a-reply", "messages": []}
+    json_post = lambda path, body: client.post(path, json=body)  # noqa: E731
+    # Not taken over: the user's clicks are refused, the assistant's go through.
+    assert json_post("/api/computer/input", {"kind": "key", "key": "Enter"}).status_code == 409
+    asyncio.run(computer.browser_open(me, "example.com"))
+
+    assert json_post("/api/computer/takeover", {"on": True}).json() == {"taken_over": True}
+    before = len(fake_manager)
+    for act in (computer.browser_open(me, "example.com"), computer.browser_click_at(me, 1, 1),
+                computer.browser_screenshot(me), computer.browser_type(me, 1, "x")):
+        with pytest.raises(RuntimeError, match="taken over"):
+            asyncio.run(act)
+    assert len(fake_manager) == before  # nothing reached the browser
+    assert json_post("/api/computer/input", {"kind": "key", "key": "Enter"}).status_code == 200
+
+    assert json_post("/api/computer/takeover", {"on": False}).json() == {"taken_over": False}
+    asyncio.run(computer.browser_open(me, "example.com"))  # only after the hand-back
+
+    # A take-over the user walked away from lapses, so a closed tab can't lock the browser for good.
+    json_post("/api/computer/takeover", {"on": True})
+    monkeypatch.setattr(computer, "TAKEOVER_IDLE", 0)
+    asyncio.run(computer.browser_open(me, "example.com"))
+
+
+def test_two_replies_cannot_drive_the_same_browser_at_once(fake_manager):
+    first, second = {**USER, "turn": "chat-one"}, {**USER, "turn": "a-scheduled-task"}
+    asyncio.run(computer.browser_open(first, "example.com"))
+    with pytest.raises(RuntimeError, match="another chat"):
+        asyncio.run(computer.browser_click(second, 1))
+    computer.let_go(second)  # letting go of what it never had changes nothing
+    with pytest.raises(RuntimeError, match="another chat"):
+        asyncio.run(computer.browser_open(second, "example.com"))
+    computer.let_go(first)
+    asyncio.run(computer.browser_open(second, "example.com"))
+
+
+@pytest.fixture(autouse=True)
+def nobody_at_the_controls():
+    for state in (computer._taken, computer._drivers, computer._seen_by):
+        state.clear()

@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from app import llm
 from app.config import settings
 from app.plugins import store
-from app.tools.base import Seen, Tool
+from app.tools.base import Seen, Tool, has_current_view
 
 PLUGIN_ID = "device"
 PAIR_TTL = 600     # seconds a pairing code stays valid
@@ -46,6 +46,24 @@ def new_code(codes: dict[str, tuple[int, float]], user_id: int, ttl: int, size: 
     code = secrets.token_urlsafe(size)
     codes[code] = (user_id, now + ttl)
     return code
+
+
+def forget_codes(codes: dict[str, tuple[int, float]], user_id: int) -> None:
+    """Drops this user's unused codes: after Disconnect, a code handed out earlier
+    must not connect anything again."""
+    for code in [c for c, (owner, _) in codes.items() if owner == user_id]:
+        del codes[code]
+
+
+def unpair(user_id: int) -> None:
+    """Disconnect: besides the token (deleted by the caller), everything in memory
+    that could still reach the computer goes too. Unused pairing codes; jobs
+    queued for the bridge; and the tool calls waiting on them, which are told."""
+    forget_codes(_codes, user_id)
+    link = _links.pop(user_id, None)
+    for future in (link.results.values() if link else []):
+        if not future.done():
+            future.set_result({"error": "The user's computer was disconnected."})
 
 
 def pair_command(user_id: int) -> str:
@@ -99,6 +117,13 @@ _links: dict[int, Link] = {}
 def is_online(user_id: int) -> bool:
     link = _links.get(user_id)
     return link is not None and time.time() - link.last_seen < ONLINE_GRACE
+
+
+def waiting_for(user_id: int, job_id: str) -> bool:
+    """Whether a tool call still waits for this job's result. The bridge asks while
+    a command runs; "no" (the reply was stopped, or gave up) tells it to stop the command."""
+    link = _links.get(user_id)
+    return link is not None and job_id in link.results
 
 
 async def next_job(user_id: int) -> dict | None:
@@ -181,15 +206,10 @@ async def device_write_file(user: dict, path: str, content: str) -> str:
     return (await run_job(user, {"type": "write", "path": path, "content": content}))["output"]
 
 
-SCREEN_FRESH = 120  # seconds a screenshot counts as "what's on screen now"
-_last_look: dict[int, float] = {}  # user id -> when the model last saw their screen
-
-
 async def _screen(user: dict, action: str, **details) -> Seen:
     if not await llm.supports_vision():
         raise RuntimeError("The current model can't see images, so it can't use the screen.")
     result = await run_job(user, {"type": "screen", "action": action, **details})
-    _last_look[user["id"]] = time.time()  # every action replies with a fresh screenshot
     return Seen(result["output"], [result["image"]] if result.get("image") else [])
 
 
@@ -200,9 +220,10 @@ async def device_screenshot(user: dict) -> Seen:
 async def look_first(user: dict, args: dict) -> Seen | None:
     """Runs before a screen action is approved. Screenshots aren't kept with the
     chat, so in a new message the model only remembers its own words about the
-    screen: acting on that is guessing. If it hasn't looked lately, it gets a
-    screenshot instead of the action, and nobody approves a blind click."""
-    if time.time() - _last_look.get(user["id"], 0) <= SCREEN_FRESH:
+    screen: acting on that is guessing. Unless the newest thing it got from the
+    screen is a screenshot it still has in front of it, it gets a screenshot
+    instead of the action, and nobody approves a blind click."""
+    if has_current_view(user, "device_"):
         return None
     shot = await device_screenshot(user)
     return Seen(

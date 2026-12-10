@@ -95,18 +95,19 @@ def user_timezone(db, user_id: int) -> str:
     return row["timezone"] if row else "UTC"
 
 
-def earlier_messages(user: dict, chat_id: int | None) -> list[dict] | None:
-    """The chat a task was asked in, for the model as send_message gives it;
-    None if there's no such chat any more."""
+def earlier_messages(user: dict, chat_id: int | None) -> tuple[list[dict], bool] | None:
+    """The chat a task was asked in, for the model as send_message gives it, and
+    whether outside text has been in it; None if there's no such chat any more."""
     if not chat_id:
         return None
     with get_db() as db:
-        if not db.execute("SELECT 1 FROM chats WHERE id = ? AND user_id = ?", (chat_id, user["id"])).fetchone():
+        chat = db.execute("SELECT outside_text FROM chats WHERE id = ? AND user_id = ?", (chat_id, user["id"])).fetchone()
+        if chat is None:
             return None
         recent = db.execute(
             "SELECT * FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT ?", (chat_id, HISTORY_LIMIT - 1)
         ).fetchall()
-    return [m for row in reversed(recent) for m in to_model_messages(user, row, latest=False)]
+    return [m for row in reversed(recent) for m in to_model_messages(user, row, latest=False)], bool(chat["outside_text"])
 
 
 async def run_task(row: dict, now: datetime) -> int | None:
@@ -120,7 +121,7 @@ async def run_task(row: dict, now: datetime) -> int | None:
         message += f"\n(It was due {describe(due, user)}; the server was off, so it runs late.)"
     # The model also gets a nudge the chat doesn't show: small models otherwise chat on.
     nudge = "\nDo it now. If it's a reminder, reply with only the reminder, in one short sentence."
-    earlier = earlier_messages(user, row.get("chat_id"))
+    earlier, tainted = earlier_messages(user, row.get("chat_id")) or (None, False)
     history = [
         {"role": "system", "content": system_prompt(user)},
         *default_prompt_exchange(user),
@@ -130,7 +131,8 @@ async def run_task(row: dict, now: datetime) -> int | None:
     reply, steps = "", []
     chat_id = row.get("chat_id") if earlier is not None else None
     try:
-        async for event in agent.run_turn({**user, "chat_id": chat_id, "request": ""}, history, unattended=True):
+        asked = {**user, "chat_id": chat_id, "request": ""}
+        async for event in agent.run_turn(asked, history, unattended=True, tainted=tainted):
             reply += record(user, event, steps)
     except Exception:
         log.exception("Scheduled task %s failed", row["id"])

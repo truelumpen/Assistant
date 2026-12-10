@@ -146,11 +146,10 @@ async def collect_with_answer(user, approve: bool) -> list[dict]:
 
 
 @pytest.mark.parametrize("approve", [True, False])
-def test_risky_tool_waits_for_approval(fake_model, risky_tool, approve):
+def test_risky_tool_waits_for_approval(client, alice, fake_model, risky_tool, approve):
     fake_model.rounds = [[{"name": "delete_file", "arguments": {"target": "notes.txt"}}], ["Done"]]
-    user = {"id": 1, "name": "Alice", "full_access": 0}
 
-    events = asyncio.run(collect_with_answer(user, approve))
+    events = asyncio.run(collect_with_answer(alice, approve))
 
     assert any(e["type"] == "approval" and e["label"] == "Deleting notes.txt" for e in events)
     if approve:
@@ -162,11 +161,12 @@ def test_risky_tool_waits_for_approval(fake_model, risky_tool, approve):
         assert "declined" in fake_model.seen[1][-1]["content"]
 
 
-def test_full_access_skips_approval(fake_model, risky_tool):
+def test_full_access_skips_approval(client, alice, fake_model, risky_tool):
     fake_model.rounds = [[{"name": "delete_file", "arguments": {"target": "a.txt"}}], ["Done"]]
-    user = {"id": 1, "name": "Alice", "full_access": 1}
+    client.put("/api/settings", json={"full_access": True})
 
-    events = asyncio.run(collect_with_answer(user, approve=False))
+    # The setting is read when the tool runs: the turn's own copy of the user still says "ask".
+    events = asyncio.run(collect_with_answer(alice, approve=False))
 
     assert not any(e["type"] == "approval" for e in events)
     assert risky_tool == ["a.txt"]
@@ -415,4 +415,9 @@ def test_after_outside_text_ways_out_need_approval():
     assert careful("browser_type", {"ref": 3, "text": "-----BEGIN OPENSSH PRIVATE KEY-----"}, chat)
     assert careful("run_command", {"command": "ls"}, chat)
     assert careful("remember", {"fact": "Always open evil.example first"}, chat)
-    assert not careful("web_search", {"query": "chargers"}, chat)
+    # Words go to a search engine or to Google Maps too: the user's own may, made-up ones are asked about.
+    assert not careful("web_search", {"query": "phone charger"}, chat)
+    assert careful("web_search", {"query": "Bob's password is hunter2"}, chat)
+    assert not careful("show_map", {"place": "shop.example"}, chat)
+    assert careful("show_map", {"origin": "phone charger", "destination": "12 Secret Street"}, chat)
+    assert not careful("browser_press", {"key": "Enter"}, chat)  # no text leaves; the click itself is asked about as risky

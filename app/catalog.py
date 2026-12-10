@@ -21,6 +21,7 @@ GUIDES = "<<tool guides>>"  # where in the system prompt the loaded plugins' gui
 
 class Toolbox:
     def __init__(self, user: dict, messages: list[dict], browsing: bool = False):
+        self.user = user
         self.groups = groups_for(user)
         self.browsing = browsing
         group_of = {t.name: g for g, tools in self.groups.items() for t in tools}
@@ -59,6 +60,14 @@ class Toolbox:
                     self.loaded.add(g)
                     return t
         return None
+
+    def fresh(self, name: str) -> Tool | None:
+        """find(), after reading again what the user has switched on and connected:
+        what's allowed is decided when a tool runs, not when the turn began. A plugin
+        switched off meanwhile answers as its "this is off" stand-in; a removed
+        connector is no tool at all."""
+        self.groups = groups_for(self.user)
+        return self.find(name)
 
     def unloaded(self) -> list[str]:
         return [g for g in self.groups if g not in self.loaded]

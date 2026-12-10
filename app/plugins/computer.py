@@ -11,7 +11,7 @@ import httpx
 
 from app.config import settings
 from app.plugins.device import SPOT, SPOT_Y, spot
-from app.tools.base import Seen, Tool
+from app.tools.base import Seen, Tool, has_current_view
 
 
 def _url(user_id: int, path: str) -> str:
@@ -29,7 +29,69 @@ async def call(user: dict, method: str, path: str, body: dict | None = None) -> 
     return resp.json()
 
 
+# ---------- Who is at the controls ----------
+# A user has one browser tab, and three things can want it: a reply in one chat,
+# a reply in another (or a scheduled task), and the user themselves after "Take
+# over". Only one has it at a time, decided here on the server: a button that
+# merely looks pressed in the page stops nobody.
+
+TAKEOVER_IDLE = 300  # seconds without a click or key from the user before their take-over lapses
+DRIVER_IDLE = 600    # a reply that hasn't touched the browser for this long has let go of it
+TAKEN_OVER = (
+    "Not done: the user has taken over the browser. Stop here and tell them to press Hand back "
+    "in the computer view, then to tell you to continue."
+)
+BUSY = "Not done: the browser is being used by another chat or a scheduled task. Tell the user to try again when that has finished."
+
+_taken: dict[int, float] = {}               # user id -> when the user last acted during a take-over
+_drivers: dict[int, tuple[str, float]] = {}  # user id -> (the reply using the browser, when it last did)
+_seen_by: dict[int, str] = {}               # user id -> the reply that holds a screenshot of the page as it is
+
+
+def taken_over(user_id: int) -> bool:
+    return time.time() - _taken.get(user_id, 0) < TAKEOVER_IDLE
+
+
+def take_over(user_id: int, on: bool) -> None:
+    """The user takes the browser, or hands it back. Either way the page may no
+    longer be what any reply last saw."""
+    _seen_by.pop(user_id, None)
+    if on:
+        _taken[user_id] = time.time()
+    else:
+        _taken.pop(user_id, None)
+
+
+def human_input(user_id: int) -> bool:
+    """Called for each click or key of the user's. False if they haven't taken over."""
+    if not taken_over(user_id):
+        return False
+    take_over(user_id, True)
+    return True
+
+
+def _drive(user: dict) -> None:
+    """Gives this reply the browser, or says why it can't have it."""
+    if taken_over(user["id"]):
+        raise RuntimeError(TAKEN_OVER.removeprefix("Not done: "))
+    turn = user.get("turn", "")
+    driver, last = _drivers.get(user["id"], ("", 0))
+    if driver and driver != turn and time.time() - last < DRIVER_IDLE:
+        raise RuntimeError(BUSY.removeprefix("Not done: "))
+    _drivers[user["id"]] = (turn, time.time())
+
+
+def let_go(user: dict) -> None:
+    """The reply is over: the browser is free for the next one."""
+    if _drivers.get(user["id"], ("", 0))[0] == user.get("turn", ""):
+        _drivers.pop(user["id"], None)
+    if _seen_by.get(user["id"]) == user.get("turn", ""):
+        _seen_by.pop(user["id"], None)
+
+
 async def _browser(user: dict, path: str, body: dict | None = None) -> str:
+    _drive(user)
+    _seen_by.pop(user["id"], None)  # the page may change: a screenshot from before is history
     result = await call(user, "POST" if body is not None else "GET", f"browser/{path}", body)
     if not result["ok"]:
         raise RuntimeError(result["text"].removeprefix("Error: "))  # the agent adds its own "Error:"
@@ -45,30 +107,33 @@ async def browser_read(user: dict) -> str:
 
 
 async def browser_screenshot(user: dict) -> Seen:
+    _drive(user)
     result = await call(user, "GET", "browser/screenshot")
-    _last_look[user["id"]] = time.time()
+    _seen_by[user["id"]] = user.get("turn", "")
     return Seen(f"Here is the browser now. {result['text']}", [result["image"]])
 
 
 # ---------- The pointer: clicks by position on a screenshot ----------
 
-LOOK_FRESH = 120  # seconds a screenshot counts as "what the page shows now"
-_last_look: dict[int, float] = {}  # user id -> when the model last saw the browser
-
 
 async def _pointer(user: dict, path: str, body: dict) -> Seen:
+    _drive(user)
+    _seen_by.pop(user["id"], None)
     result = await call(user, "POST", f"browser/{path}", body)
     if not result.get("image"):
         return Seen(result["text"])
-    _last_look[user["id"]] = time.time()  # every pointer action replies with a fresh screenshot
+    _seen_by[user["id"]] = user.get("turn", "")  # every pointer action replies with a fresh screenshot
     # The page's text is in the screenshot: only its address, to keep the context small.
     return Seen(f"Done. Here is the page now. {result['text'].splitlines()[0]}", [result["image"]])
 
 
 async def look_first(user: dict, args: dict) -> Seen | None:
-    """A position only means something on a screenshot the model has just seen.
-    If it hasn't looked lately, it gets one instead of a blind click."""
-    if time.time() - _last_look.get(user["id"], 0) <= LOOK_FRESH:
+    """A position only means something on a screenshot the model is looking at.
+    Two things must hold: this reply was the last to get a picture of the page
+    (not another chat, and neither the user nor any other action has touched the
+    page since), and that picture is still what the model has in front of it
+    (has_current_view). Otherwise it gets a screenshot instead of a blind click."""
+    if _seen_by.get(user["id"]) == user.get("turn") and has_current_view(user, "browser_"):
         return None
     shot = await browser_screenshot(user)
     return Seen(
@@ -113,6 +178,11 @@ async def run_command(user: dict, command: str) -> str:
 
 REF = {"type": "integer", "description": "The element's number from the page listing, e.g. 12 for [12]"}
 
+# Risky: everything that can change something. A click may be "Buy" or "Delete", a
+# key may be the Enter that submits a form, and a command can do anything its
+# computer can. So in "Ask me first" mode each of them is asked about; opening,
+# reading, scrolling and going back are not. Which click is harmless can't be told
+# from here, so none is guessed to be.
 TOOLS = [
     Tool(
         name="browser_open",
@@ -147,14 +217,12 @@ TOOLS = [
     ),
     Tool(
         name="browser_click",
-        description=(
-            "Click an element by its number. Returns the page afterwards. "
-            "Ask the user first before buying anything or submitting their personal details."
-        ),
+        description="Click an element by its number. Returns the page afterwards.",
         parameters={"type": "object", "properties": {"ref": REF}, "required": ["ref"]},
         run=browser_click,
         label=lambda args: f"Clicking [{args.get('ref', '?')}]",
         shows_computer=True,
+        risky=True,
     ),
     Tool(
         name="browser_click_at",
@@ -176,6 +244,7 @@ TOOLS = [
         before=look_first,
         label=lambda args: "Clicking with the mouse",
         shows_computer=True,
+        risky=True,
     ),
     Tool(
         name="browser_press",
@@ -190,6 +259,7 @@ TOOLS = [
         run=browser_press,
         label=lambda args: f"Typing “{args.get('text', '')[:40]}”" if args.get("text") else f"Pressing {args.get('key', '')}",
         shows_computer=True,
+        risky=True,
     ),
     Tool(
         name="browser_type",
@@ -205,6 +275,7 @@ TOOLS = [
         run=browser_type,
         label=lambda args: f"Typing into [{args.get('ref', '?')}]",
         shows_computer=True,
+        risky=True,
     ),
     Tool(
         name="browser_select",
@@ -217,6 +288,7 @@ TOOLS = [
         run=browser_select,
         label=lambda args: f"Choosing “{args.get('option', '')}”",
         shows_computer=True,
+        risky=True,
     ),
     Tool(
         name="browser_scroll",
@@ -243,6 +315,7 @@ TOOLS = [
         parameters={"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]},
         run=run_command,
         label=lambda args: f"Running `{args.get('command', '')[:60]}`",
+        risky=True,
     ),
 ]
 
@@ -261,6 +334,8 @@ async def open_view(user: dict) -> httpx.Response:
 
 async def wipe(user: dict) -> None:
     """Deletes the computer and everything saved in it: logins, cookies, files."""
+    for state in (_taken, _drivers, _seen_by):
+        state.pop(user["id"], None)
     async with httpx.AsyncClient(timeout=30) as client:
         response = await client.delete(
             f"{settings.computer_manager_url}/computers/{user['id']}",

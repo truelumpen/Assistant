@@ -115,7 +115,6 @@ def test_a_blind_click_gets_a_screenshot_and_no_approval(client, alice, fake_mod
     monkeypatch.setattr(llm, "supports_vision", vision)
     monkeypatch.setattr(device, "run_job", fake_job)
     monkeypatch.setattr(agent.catalog, "groups_for", lambda user: {"test": list({t.name: t for t in device.TOOLS}.values())})
-    device._last_look.clear()
 
     fake_model.rounds = [[{"name": "device_click", "arguments": {"x": 10, "y": 10}}], ["Let me look again"]]
     chat = client.post("/api/chats").json()
