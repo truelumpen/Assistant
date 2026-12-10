@@ -17,7 +17,7 @@ RUN apt-get update \
 # Everything runs as an ordinary user. Its home is kept between sessions (a volume).
 RUN useradd --create-home --uid 1000 sandbox
 WORKDIR /opt/computer
-COPY daemon.py .
+COPY daemon.py shell.py ./
 
 USER sandbox
 WORKDIR /home/sandbox

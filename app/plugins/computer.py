@@ -24,6 +24,11 @@ async def call(user: dict, method: str, path: str, body: dict | None = None) -> 
         resp = await client.request(
             method, _url(user["id"], path), json=body, headers={"X-Manager-Token": settings.manager_token}
         )
+    if resp.status_code == 507:
+        raise RuntimeError(
+            "The cloud computer's disk is full, so it was stopped. Tell the user to press Reset in the "
+            "computer view (that deletes its saved files and logins) to use it again."
+        )
     if resp.status_code >= 400:
         raise RuntimeError(f"The computer isn't available right now ({resp.status_code}).")
     return resp.json()

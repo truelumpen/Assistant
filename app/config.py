@@ -59,6 +59,9 @@ class Settings(BaseSettings):
 
     # Everything the app stores lives here: the database, uploads, the speech model.
     data_dir: str = "data"
+    # All of one user's uploads together (each file is at most 10 MB). The cloud
+    # computer's disk has its own limit, in the manager (COMPUTER_DISK_MB).
+    upload_quota_mb: int = 200
 
     # Speech-to-text runs on the CPU by default, leaving all the VRAM to the chat model.
     whisper_model: str = "small"

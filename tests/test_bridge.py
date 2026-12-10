@@ -118,3 +118,113 @@ def test_a_bad_job_never_stops_the_bridge():
     assert "error" in result or "output" in result
     result = bridge.handle({"type": "screen", "action": "click"}, ask=False, allow_screen=True)  # no x, y
     assert "error" in result
+
+
+# ---------- Commands: stopping all of it, and output that can't fill the memory ----------
+
+
+class MacCommands:
+    def __init__(self, monkeypatch):
+        self.run = []
+        monkeypatch.setattr(bridge, "need", lambda program, hint: None)
+        monkeypatch.setattr(bridge.Mac, "pointer", lambda self, x, y: "20,30")
+        monkeypatch.setattr(bridge, "run", lambda args, data=None: self.run.append(args))
+
+
+def test_scrolling_on_a_mac_never_clicks(monkeypatch):
+    """Scrolling runs without approval, so it must not be a click on whatever is under the pointer."""
+    mac = MacCommands(monkeypatch)
+    bridge.Mac().scroll(10, 20, "down")
+    bridge.Mac().scroll(10, 20, "up")
+    assert mac.run == [["cliclick", "m:20,30", "kp:page-down"], ["cliclick", "m:20,30", "kp:page-up"]]
+    assert not [part for args in mac.run for part in args if part.startswith(("c:", "dc:", "rc:", "tc:"))]
+    bridge.Mac().click(10, 20, "left", False)  # a real click still clicks
+    assert mac.run[-1] == ["cliclick", "c:20,30"]
+
+
+def shell_job(command: str) -> dict:
+    return {"id": "j1", "type": "shell", "command": command}
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.setattr(bridge, "CHECK_EVERY", 0.05)
+
+
+def survived(marker: Path, wait: float = 0.6) -> bool:
+    bridge.time.sleep(wait)
+    return marker.exists()
+
+
+def test_a_timed_out_command_takes_what_it_started_with_it(tmp_path, monkeypatch, quick):
+    monkeypatch.setattr(bridge, "SHELL_SECONDS", 0.1)
+    marker = tmp_path / "child-survived.txt"
+    # A child in the background that would write a file after the bridge says "stopped".
+    result = bridge.run_shell(shell_job(f"(sleep 0.4; echo survived > '{marker}') & wait"), False)
+    assert "stopped after" in result["error"]
+    assert not survived(marker)
+
+
+def test_a_command_is_stopped_when_the_reply_that_asked_for_it_is(tmp_path, quick):
+    marker = tmp_path / "child-survived.txt"
+    asked = []
+
+    def wanted():
+        asked.append(1)
+        return len(asked) < 2  # the user pressed Stop in the chat
+
+    result = bridge.run_shell(shell_job(f"(sleep 0.5; echo survived > '{marker}') & wait"), False, wanted)
+    assert "reply was stopped" in result["error"]
+    assert not survived(marker)
+
+
+def test_ctrl_c_stops_the_running_command_too(tmp_path, monkeypatch, quick):
+    marker = tmp_path / "child-survived.txt"
+
+    def ctrl_c():
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        bridge.run_shell(shell_job(f"(sleep 0.4; echo survived > '{marker}') & wait"), False, ctrl_c)
+    assert not survived(marker)
+
+
+def test_a_finished_command_returns_its_output_and_exit_code(quick):
+    assert bridge.run_shell(shell_job("echo hello; exit 3"), False) == {"output": "hello\n", "exit_code": 3}
+
+
+def test_a_flood_of_output_is_cut_as_it_arrives(quick, monkeypatch):
+    kept = []
+    real_add = bridge.Clip.add
+
+    def add(self, data):
+        real_add(self, data)
+        kept.append(len(self.head) + len(self.tail))
+
+    monkeypatch.setattr(bridge.Clip, "add", add)
+    # 5 MB: far more than is kept, far less than would trouble the machine running the tests.
+    result = bridge.run_shell(shell_job("echo START; head -c 5000000 /dev/zero | tr '\\0' x; echo; echo END"), False)
+    assert result["exit_code"] == 0
+    assert max(kept) <= bridge.OUTPUT_CHARS  # never more than this in memory, at any point
+    assert result["output"].startswith("START\n") and result["output"].endswith("END\n")
+    assert "bytes of output cut" in result["output"] and len(result["output"]) < bridge.OUTPUT_CHARS + 100
+
+
+def test_asking_whether_a_job_is_still_wanted(monkeypatch):
+    import urllib.error
+
+    answers = iter([{"wanted": True}, {"wanted": False},
+                    urllib.error.HTTPError("u", 401, "gone", {}, None), urllib.error.URLError("offline")])
+
+    def request(method, path, body=None, token=None, timeout=40):
+        assert (method, path, token) == ("GET", "/api/bridge/jobs/j1", "t")
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(bridge, "request", request)
+    job = {"id": "j1"}
+    # Wanted; stopped in the chat; this computer disconnected; server unreachable (the time limit still applies).
+    assert [bridge.still_wanted(job, "t") for _ in range(4)] == [True, False, False, True]

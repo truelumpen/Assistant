@@ -67,11 +67,26 @@ def extract_text(name: str, data: bytes) -> str | None:
     return text
 
 
+def has_room(user_id: int, size: int) -> bool:
+    """Whether `size` more bytes fit in this user's share of the disk. Files stay
+    for as long as their chat does, so without a total one account could fill
+    the disk the database lives on, 10 MB at a time."""
+    with get_db() as db:
+        ids = [r["id"] for r in db.execute("SELECT id FROM uploads WHERE user_id = ?", (user_id,))]
+    used = sum(path.stat().st_size for i in ids if (path := upload_dir() / i).exists())
+    return used + size <= settings.upload_quota_mb * 1024 * 1024
+
+
 @router.post("/uploads")
 async def upload(file: UploadFile, user: dict = Depends(current_user)):
     data = await file.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise HTTPException(status_code=413, detail="Files can be at most 10 MB.")
+    if not has_room(user["id"], len(data)):
+        raise HTTPException(
+            status_code=413,
+            detail=f"Your files have reached {settings.upload_quota_mb} MB. Delete chats with files you no longer need.",
+        )
 
     name = Path(file.filename or "file").name
     if file.content_type in IMAGE_TYPES:

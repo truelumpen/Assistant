@@ -32,6 +32,8 @@ services:
       COMPUTER_IMAGE: assistant-computer
       COMPUTER_NETWORK: assistant_computers
       PROXY_URL: http://egress-proxy:3128
+      # A computer whose saved home folder passes this is stopped until the user resets it.
+      COMPUTER_DISK_MB: ${COMPUTER_DISK_MB:-2048}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     networks: [computers, outside]

@@ -5,6 +5,12 @@ It only connects out to Assistant's server, so nothing here is opened to the
 internet, and it only acts while it's running: stop it (Ctrl+C) and the
 assistant can't reach this computer. Every action is printed here as it happens.
 
+A command that is still running is stopped, with everything it started, when it
+passes its time limit, when you press Ctrl+C here, or when the reply that asked
+for it is stopped in the chat (noticed within a couple of seconds). What a command
+did before that moment stays done, and so does a file write, click or key press,
+which is over the moment it starts: stopping can't take those back.
+
     python3 assistant-bridge.py pair CODE   first time: pair with the code from the Plugins page
     python3 assistant-bridge.py             afterwards: start the bridge
     python3 assistant-bridge.py --ask       also ask here before each command, write or screen action
@@ -19,10 +25,12 @@ import json
 import os
 import platform
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -31,6 +39,8 @@ from pathlib import Path
 SERVER = os.environ.get("ASSISTANT_SERVER", "{{SERVER}}")  # filled in when downloaded
 TOKEN_FILE = Path.home() / ".config" / "assistant-bridge" / "token"
 OUTPUT_CHARS = 8000   # longer command output keeps its start and end
+SHELL_SECONDS = 120   # a command still running after this is stopped
+CHECK_EVERY = 2       # seconds between asking the server whether a running command is still wanted
 READ_CHARS = 20000    # how much of a file the assistant gets to read
 LIST_ENTRIES = 200
 
@@ -71,24 +81,96 @@ def confirm(what):
     return answer in ("y", "yes")
 
 
-def run_shell(job, ask):
+class Clip:
+    """The start and the end of a command's output, however much there is in
+    between. Output is read as it comes and the middle thrown away at once, so a
+    command that prints gigabytes costs a few kilobytes of memory here."""
+
+    def __init__(self, limit):
+        self.half = limit // 2
+        self.head = b""
+        self.tail = b""
+        self.total = 0
+
+    def add(self, data):
+        self.total += len(data)
+        room = self.half - len(self.head)
+        if room > 0:
+            self.head, data = self.head + data[:room], data[room:]
+        if data:
+            self.tail = (self.tail + data)[-self.half:]
+
+    def text(self):
+        cut = self.total - len(self.head) - len(self.tail)
+        middle = b"\n[... %d bytes of output cut ...]\n" % cut if cut else b""
+        return (self.head + middle + self.tail).decode("utf-8", errors="replace")
+
+
+def drain(stream, clip):
+    for chunk in iter(lambda: stream.read1(65536), b""):
+        clip.add(chunk)
+
+
+def stop_group(proc):
+    """Stops a command and everything it started. They share a process group of
+    their own (see run_shell), so nothing is left running behind the shell."""
+    for sig, wait in ((signal.SIGTERM, 2), (signal.SIGKILL, 5)):
+        try:
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            break
+        try:
+            proc.wait(timeout=wait)
+        except subprocess.TimeoutExpired:
+            continue
+        # The shell is gone; anything of its group that ignored the polite signal gets the other.
+        if sig == signal.SIGTERM:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        break
+
+
+def run_shell(job, ask, wanted=lambda: True):
+    """wanted(): whether the assistant still waits for this command; asked every
+    CHECK_EVERY seconds while it runs."""
     command = job["command"]
     print("$ " + command)
     if ask and not confirm("this command"):
         return {"error": "The user declined this command on their computer."}
     shell = os.environ.get("SHELL", "/bin/sh")
+    proc = subprocess.Popen(
+        [shell, "-c", command], cwd=str(Path.home()),
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+        start_new_session=True,  # a process group of its own, so all of it can be stopped
+    )
+    clip = Clip(OUTPUT_CHARS)
+    reader = threading.Thread(target=drain, args=(proc.stdout, clip), daemon=True)
+    reader.start()
+    deadline = time.time() + SHELL_SECONDS
+    stopped = None
     try:
-        done = subprocess.run(
-            [shell, "-c", command], cwd=str(Path.home()), timeout=120,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-        )
-    except subprocess.TimeoutExpired:
-        return {"error": "The command was stopped after 120 seconds."}
-    output = done.stdout.decode("utf-8", errors="replace")
-    if len(output) > OUTPUT_CHARS:
-        half = OUTPUT_CHARS // 2
-        output = output[:half] + "\n[... output cut ...]\n" + output[-half:]
-    return {"output": output, "exit_code": done.returncode}
+        while stopped is None:
+            try:
+                proc.wait(timeout=CHECK_EVERY)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            if time.time() > deadline:
+                stopped = "The command was stopped after %d seconds." % SHELL_SECONDS
+            elif not wanted():
+                stopped = "The command was stopped: the assistant's reply was stopped."
+    finally:
+        # Also on Ctrl+C. A command that finished by itself is left alone: what it
+        # put in the background on purpose ("server &") may go on.
+        if proc.poll() is None:
+            stop_group(proc)
+    reader.join(timeout=1)
+    if stopped:
+        print("  " + stopped)
+        return {"error": stopped}
+    return {"output": clip.text(), "exit_code": proc.returncode}
 
 
 def read_file(job, ask):
@@ -255,9 +337,11 @@ class Mac:
         run(["cliclick", "%s:%s" % (action, self.pointer(x, y))])
 
     def scroll(self, x, y, direction):
-        # cliclick can't scroll; clicking into the area and paging does the same in nearly every app.
+        # cliclick has no scroll wheel. The pointer is moved there ("m:", which doesn't
+        # click) and Page Up/Down goes to whatever has the focus. Never a click: under
+        # the pointer could be "Buy" or "Delete", and scrolling is done without asking.
         point = self.pointer(x, y)
-        run(["cliclick", "c:" + point, "kp:" + ("page-up" if direction == "up" else "page-down")])
+        run(["cliclick", "m:" + point, "kp:" + ("page-up" if direction == "up" else "page-down")])
 
     def type(self, text):
         run(["cliclick", "t:" + text])
@@ -320,13 +404,15 @@ def screen_job(job, ask, allow_screen=True):
 HANDLERS = {"shell": run_shell, "read": read_file, "list": list_files, "write": write_file, "screen": screen_job}
 
 
-def handle(job, ask, allow_screen):
+def handle(job, ask, allow_screen, wanted=lambda: True):
     handler = HANDLERS.get(job.get("type"))
     if handler is None:
         return {"error": "This bridge doesn't know how to do '%s'. Update it." % job.get("type")}
     try:
         if handler is screen_job:
             return screen_job(job, ask, allow_screen)
+        if handler is run_shell:
+            return run_shell(job, ask, wanted)
         return handler(job, ask)
     except OSError as err:  # a missing file, no permission, ...
         return {"error": str(err)}
@@ -335,6 +421,17 @@ def handle(job, ask, allow_screen):
 
 
 # ---------- Main loop ----------
+
+
+def still_wanted(job, token):
+    """Whether the assistant still waits for this job. If the server can't be asked,
+    yes: the command's own time limit still applies."""
+    try:
+        return bool(request("GET", "/api/bridge/jobs/" + job["id"], token=token, timeout=10).get("wanted", True))
+    except urllib.error.HTTPError as err:
+        return err.code != 401  # 401: this computer was disconnected
+    except (urllib.error.URLError, OSError, ValueError):
+        return True
 
 
 def serve(token, ask, allow_screen):
@@ -354,7 +451,7 @@ def serve(token, ask, allow_screen):
             failures += 1
         else:
             if job:
-                result = handle(job, ask, allow_screen)
+                result = handle(job, ask, allow_screen, lambda: still_wanted(job, token))
                 try:
                     request("POST", "/api/bridge/jobs/" + job["id"], result, token=token)
                 except (urllib.error.URLError, OSError):

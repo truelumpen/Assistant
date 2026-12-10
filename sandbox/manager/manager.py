@@ -1,9 +1,10 @@
 """The computer manager: the only part of Assistant allowed to control Docker.
 
-It does three things, for the app only (a shared token proves it's the app):
+It does four things, for the app only (a shared token proves it's the app):
 - starts a user's computer on demand, always from one fixed image with hard limits;
 - relays the app's requests to that computer, which sits on an internal network;
-- stops computers that have been idle a while, and the oldest if too many run.
+- stops computers that have been idle a while, and the oldest if too many run;
+- stops a computer whose saved home folder has grown past its limit, until it's reset.
 
 Keeping Docker access here, behind this small API, means that even a
 compromised app can only ask for "user N's computer", never for arbitrary
@@ -34,10 +35,18 @@ MAX_RUNNING = int(os.environ.get("MAX_COMPUTERS", "3"))
 # page plus the browser itself passes 1 GB). 3 computers at 3g fit the server's 16 GB.
 MEMORY = os.environ.get("COMPUTER_MEMORY", "3g")
 IDLE_SECONDS = int(os.environ.get("IDLE_SECONDS", "900"))
+# Memory and CPU are limited by the kernel; the home folder is a plain Docker volume,
+# which has no size limit of its own (that needs a filesystem with quotas). So its
+# size is measured every CHECK_SECONDS, and a computer over the limit is stopped
+# and not started again until the user resets it. A fast writer can overshoot by
+# what it writes between two checks: this bounds the damage, it is not a quota.
+DISK_LIMIT = int(os.environ.get("COMPUTER_DISK_MB", "2048")) * 1024 * 1024
+CHECK_SECONDS = int(os.environ.get("CHECK_SECONDS", "30"))
 
 LABEL = "assistant.computer"
 client = docker.from_env()
 last_used: dict[int, float] = {}
+full: set[int] = set()  # users whose home folder is over DISK_LIMIT
 start_lock = asyncio.Lock()  # one start at a time, so the MAX_RUNNING check holds
 
 
@@ -54,6 +63,30 @@ def computer_token(user_id: int) -> str:
     without this one user's computer could send commands to another's.
     Derived from our secret, so it survives a manager restart with no state."""
     return hmac.new(TOKEN.encode(), f"computer-{user_id}".encode(), hashlib.sha256).hexdigest()
+
+
+VOLUME_PREFIX = "assistant-computer-home-"
+
+
+def home_sizes() -> dict[int, int]:
+    """Bytes in each user's home folder, measured by Docker itself from outside the
+    computer: nothing a command does inside (hidden or unreadable folders) changes the count."""
+    sizes = {}
+    for v in client.df().get("Volumes") or []:
+        name, size = v.get("Name", ""), (v.get("UsageData") or {}).get("Size", -1)
+        if name.startswith(VOLUME_PREFIX) and name.removeprefix(VOLUME_PREFIX).isdigit() and size >= 0:
+            sizes[int(name.removeprefix(VOLUME_PREFIX))] = size
+    return sizes
+
+
+def check_disks() -> None:
+    """Marks the computers over their disk limit and stops them."""
+    sizes = home_sizes()
+    full.clear()
+    full.update(user_id for user_id, size in sizes.items() if size > DISK_LIMIT)
+    for c in running():
+        if int(c.labels[LABEL]) in full:
+            c.stop(timeout=5)
 
 
 def running() -> list:
@@ -111,6 +144,8 @@ async def wait_until_up(user_id: int) -> None:
 
 async def ensure(user_id: int) -> None:
     """Makes sure the user's computer is running, making room if needed."""
+    if user_id in full:
+        raise HTTPException(status_code=507, detail="This computer's disk is full. Reset it to use it again.")
     last_used[user_id] = time.time()
     async with start_lock:
         if any(c.name == name(user_id) for c in running()):
@@ -126,10 +161,14 @@ async def ensure(user_id: int) -> None:
 
 async def reap_idle() -> None:
     while True:
-        await asyncio.sleep(60)
-        for c in await asyncio.to_thread(running):
-            if time.time() - last_used.get(int(c.labels[LABEL]), 0) > IDLE_SECONDS:
-                await asyncio.to_thread(c.stop, timeout=5)
+        try:
+            await asyncio.to_thread(check_disks)
+            for c in await asyncio.to_thread(running):
+                if time.time() - last_used.get(int(c.labels[LABEL]), 0) > IDLE_SECONDS:
+                    await asyncio.to_thread(c.stop, timeout=5)
+        except Exception as exc:  # Docker hiccups must not end the loop that enforces the limits
+            print(f"reaper: {exc!r}", flush=True)
+        await asyncio.sleep(CHECK_SECONDS)
 
 
 @asynccontextmanager
@@ -196,4 +235,5 @@ async def wipe(user_id: int):
     except docker.errors.NotFound:
         pass
     last_used.pop(user_id, None)
+    full.discard(user_id)
     return Response(status_code=204)

@@ -99,3 +99,18 @@ def test_uploads_are_private(client, alice, fake_model):
 def test_message_needs_text_or_a_file(client, alice, body):
     chat = client.post("/api/chats").json()
     assert client.post(f"/api/chats/{chat['id']}/messages", json=body).status_code == 422
+
+
+def test_a_users_uploads_have_a_total_limit(client, alice, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "upload_quota_mb", 1)
+    half = b"x" * (600 * 1024)
+    first = client.post("/api/uploads", files={"file": ("a.txt", half, "text/plain")})
+    assert first.status_code == 200
+    second = client.post("/api/uploads", files={"file": ("b.txt", half, "text/plain")})
+    assert second.status_code == 413 and "reached 1 MB" in second.json()["detail"]
+    # Space comes back when files go (here: the unused first upload is deleted).
+    from app.uploads import delete_files
+    delete_files(alice["id"], [first.json()["id"]])
+    assert client.post("/api/uploads", files={"file": ("b.txt", half, "text/plain")}).status_code == 200

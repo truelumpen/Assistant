@@ -19,7 +19,7 @@ from app.plugins import computer
 from app.plugins.registry import switched_off
 from app.tools import tasks
 from app.tools.memory import recall
-from app.uploads import delete_files, get_uploads, read_image, save_file, upload_dir
+from app.uploads import delete_files, get_uploads, has_room, read_image, save_file, upload_dir
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
@@ -637,9 +637,9 @@ def record(user: dict, event: dict, steps: list[dict]) -> str:
         if "card" in event:
             steps[-1]["card"] = event["card"]
         if event.get("keep"):
-            steps[-1]["image"] = save_file(
-                user["id"], "screenshot.jpg", "image", "image/jpeg", base64.b64decode(event["image"])
-            )
+            image = base64.b64decode(event["image"])
+            if has_room(user["id"], len(image)):  # screenshots count towards the user's files too
+                steps[-1]["image"] = save_file(user["id"], "screenshot.jpg", "image", "image/jpeg", image)
     return ""
 
 

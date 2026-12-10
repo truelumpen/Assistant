@@ -13,7 +13,6 @@ import base64
 import json
 import os
 import secrets
-import signal
 from pathlib import Path
 from contextlib import asynccontextmanager
 
@@ -22,6 +21,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
 from pydantic import BaseModel
+
+from shell import run_shell
 
 TOKEN = os.environ["COMPUTER_TOKEN"]
 PROXY = os.environ.get("PROXY_URL")  # every request leaves through the egress proxy
@@ -470,26 +471,7 @@ class Command(BaseModel):
 
 @app.post("/shell")
 async def shell(body: Command):
-    proc = await asyncio.create_subprocess_exec(
-        "bash", "-lc", body.command,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, cwd="/home/sandbox",
-        start_new_session=True,  # its own process group, so a timeout can stop all of it
-    )
-    try:
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=min(body.timeout, 300))
-    except TimeoutError:
-        # The whole group, not only bash: whatever it started (a server, a download)
-        # would otherwise run on, holding memory until the computer is reset.
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        await proc.wait()
-        return {"exit_code": None, "output": f"Stopped after {body.timeout}s without finishing."}
-    text = out.decode("utf-8", errors="replace")
-    if len(text) > SHELL_CHARS:
-        text = text[:SHELL_CHARS // 2] + "\n[... output cut ...]\n" + text[-SHELL_CHARS // 2:]
-    return {"exit_code": proc.returncode, "output": text}
+    return await run_shell(body.command, min(body.timeout, 300), SHELL_CHARS, "/home/sandbox")
 
 
 # ---------- What the user's live view uses ----------
