@@ -3,24 +3,35 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 
 import httpx
 
 from app.config import settings
 
 
-class GpuGate:
-    """Lets `max_parallel` replies run at once, queues `max_waiting` more, refuses the rest.
+class Busy(RuntimeError):
+    """Every place is taken: as many replies as the server will run and queue."""
 
-    Refusing early is what keeps the server alive under load: every queued
-    request holds an open connection, so the queue must have an end.
+
+class GpuGate:
+    """Lets `max_parallel` replies generate at once, lets `max_waiting` more be
+    under way, and refuses the rest.
+
+    A reply takes a place for as long as it lasts (`place`), and inside it a GPU
+    slot for each round of generating (`slot`). The place is what's counted and
+    refused: taking it checks and counts in one step, with nothing in between for
+    another request to slip through. A reply that has its place is never refused
+    a later round: it only waits its turn.
+
+    Refusing early is what keeps the server alive under load: every reply under
+    way holds an open connection, so their number must have an end.
     """
 
     def __init__(self, max_parallel: int, max_waiting: int):
         self._slots = asyncio.Semaphore(max_parallel)
         self._capacity = max_parallel + max_waiting
-        self._inside = 0  # running + waiting
+        self._inside = 0  # replies holding a place
 
     def is_full(self) -> bool:
         return self._inside >= self._capacity
@@ -28,14 +39,26 @@ class GpuGate:
     def must_wait(self) -> bool:
         return self._slots.locked()
 
+    def enter(self) -> None:
+        if self._inside >= self._capacity:
+            raise Busy("High usage right now. Try again in a minute.")
+        self._inside += 1
+
+    def leave(self) -> None:
+        self._inside -= 1
+
+    @contextmanager
+    def place(self):
+        self.enter()
+        try:
+            yield
+        finally:
+            self.leave()  # also when the reply is cancelled or fails
+
     @asynccontextmanager
     async def slot(self):
-        self._inside += 1
-        try:
-            async with self._slots:
-                yield
-        finally:
-            self._inside -= 1
+        async with self._slots:
+            yield
 
 
 gate = GpuGate(settings.max_parallel, settings.max_waiting)

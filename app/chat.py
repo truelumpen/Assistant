@@ -164,21 +164,48 @@ def me(user: dict = Depends(current_user)):
 async def delete_account(request: Request, user: dict = Depends(current_user)):
     """Erases the user and everything they own. The database cascades to their
     chats, messages, memories, plugins and connectors; files on disk and the
-    cloud computer's saved disk go by hand."""
-    if settings.computer_manager_url:
-        try:
-            await computer.wipe(user)
-        except Exception:
-            # Don't block the deletion; the leftover is logged and the volume is named after the id.
-            log.exception("Could not wipe the cloud computer of user %s", user["id"])
+    cloud computer's saved disk go by hand.
+
+    The account goes first: from then on every request and every tool call of
+    theirs is refused (agent.run_tool looks the user up), so nothing can start the
+    computer again behind the wipe. If the wipe then fails, the retired id stays
+    marked and the scheduler keeps trying (wipe_retired): the answer says
+    "pending", not "erased"."""
+    has_computer = bool(settings.computer_manager_url)
     with get_db() as db:
         files = db.execute("SELECT id FROM uploads WHERE user_id = ?", (user["id"],)).fetchall()
         db.execute("DELETE FROM users WHERE id = ?", (user["id"],))
-        db.execute("INSERT OR IGNORE INTO retired_users (id) VALUES (?)", (user["id"],))
+        db.execute(
+            "INSERT INTO retired_users (id, computer_wiped) VALUES (?, ?) "
+            "ON CONFLICT (id) DO UPDATE SET computer_wiped = excluded.computer_wiped",
+            (user["id"], not has_computer),
+        )
     for f in files:
         (upload_dir() / f["id"]).unlink(missing_ok=True)
     request.session.clear()
-    return {"ok": True}
+    wiped = not has_computer or await wipe_retired(user["id"])
+    return {"ok": True, "computer": "erased" if wiped else "pending"}
+
+
+async def wipe_retired(user_id: int) -> bool:
+    """Erases a deleted account's cloud computer and notes that it's done."""
+    try:
+        await computer.wipe({"id": user_id})
+    except Exception:
+        log.exception("Could not wipe the cloud computer of deleted user %s; it will be tried again", user_id)
+        return False
+    with get_db() as db:
+        db.execute("UPDATE retired_users SET computer_wiped = 1 WHERE id = ?", (user_id,))
+    return True
+
+
+async def wipe_pending() -> int:
+    """Tries again for every deleted account whose computer is still there. Returns how many are left."""
+    with get_db() as db:
+        waiting = [r["id"] for r in db.execute("SELECT id FROM retired_users WHERE computer_wiped = 0")]
+    if not settings.computer_manager_url:
+        return len(waiting)
+    return sum([not await wipe_retired(user_id) for user_id in waiting])
 
 
 class UserSettings(BaseModel):
@@ -464,12 +491,12 @@ def sse(event: dict) -> str:
 
 @router.post("/chats/{chat_id}/messages")
 async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(current_user)):
-    # Refuse before saving anything, so a busy GPU leaves no half-finished turn behind.
+    # Early answers with a proper status, for the usual case. What actually holds the
+    # limits is in events() below, where checking and counting are one step.
     if llm.gate.is_full():
-        raise HTTPException(status_code=503, detail="High usage right now. Try again in a minute.")
-    # One person with many tabs mustn't take every GPU slot from everyone else.
+        raise HTTPException(status_code=503, detail=BUSY)
     if replying.get(user["id"], 0) >= REPLIES_AT_ONCE:
-        raise HTTPException(status_code=429, detail="Wait for your other replies to finish.")
+        raise HTTPException(status_code=429, detail=TOO_MANY)
 
     files = get_uploads(user["id"], body.attachments)
     if len(files) != len(body.attachments):
@@ -481,34 +508,33 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
             raise HTTPException(status_code=503, detail="The model is unreachable right now.") from None
         if not can_see:
             raise HTTPException(status_code=400, detail="This model can't read images yet.")
-
     with get_db() as db:
-        chat = owned_chat(db, chat_id, user)
-        db.execute(
-            "INSERT INTO messages (chat_id, role, content, attachments) VALUES (?, 'user', ?, ?)",
-            (chat_id, body.content, json.dumps(body.attachments) if body.attachments else None),
-        )
-        title = chat["title"] or body.content[:60] or files[0]["name"]
-        db.execute(
-            "UPDATE chats SET title = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            (title, chat_id),
-        )
-        recent = db.execute(
-            "SELECT role, content, attachments, trace FROM messages WHERE chat_id = ? "
-            "ORDER BY id DESC LIMIT ?",
-            (chat_id, HISTORY_LIMIT),
-        ).fetchall()
-
-    history = [{"role": "system", "content": system_prompt(user)}, *default_prompt_exchange(user)]
-    for row in reversed(recent):  # oldest first; recent[0] is the message just sent
-        history.extend(to_model_messages(user, row, latest=row is recent[0]))
-    browsing = look_it_up(history[-1])
+        owned_chat(db, chat_id, user)
 
     async def events():
-        reply, steps = "", []
-        # Counted here, not before: a stream that never starts must not hold a place.
-        replying[user["id"]] = replying.get(user["id"], 0) + 1
+        # A place on the server and one of this user's replies, taken here and not in
+        # the route: a stream that never starts would never give them back. Nothing is
+        # awaited between each check and its count, so requests can't race past a limit.
+        if replying.get(user["id"], 0) >= REPLIES_AT_ONCE:
+            yield sse({"type": "error", "message": TOO_MANY})
+            return
         try:
+            llm.gate.enter()
+        except llm.Busy:
+            yield sse({"type": "error", "message": BUSY})
+            return
+        replying[user["id"]] = replying.get(user["id"], 0) + 1
+        reply, steps, history, saved = "", [], [], False
+        try:
+            # Saved only now, with a place secured: a busy server leaves no question
+            # without an answer in the chat.
+            opened = start_turn(user, chat_id, body, files)
+            if opened is None:  # the chat was deleted while the request was on its way
+                yield sse({"type": "error", "message": "This chat was deleted."})
+                return
+            title, history = opened
+            saved = True
+            browsing = look_it_up(history[-1])
             # The tools learn where they're asked from: a scheduled task replies in this chat.
             asked = {**user, "chat_id": chat_id, "request": body.content}
             async for event in with_heartbeat(agent.run_turn(asked, history, browsing=browsing)):
@@ -530,12 +556,47 @@ async def send_message(chat_id: int, body: NewMessage, user: dict = Depends(curr
             for step in steps:
                 if step["status"] == "running":
                     step["status"] = "stopped"
-            save_reply(chat_id, reply, steps, agent.this_turn(history))
-            replying[user["id"]] -= 1
-            if not replying[user["id"]]:
-                del replying[user["id"]]  # no entry left behind for everyone who ever chatted
+            try:
+                if saved:
+                    save_reply(chat_id, user["id"], reply, steps, agent.this_turn(history))
+            finally:
+                llm.gate.leave()
+                replying[user["id"]] -= 1
+                if not replying[user["id"]]:
+                    del replying[user["id"]]  # no entry left behind for everyone who ever chatted
 
     return StreamingResponse(events(), media_type="text/event-stream")
+
+
+BUSY = "High usage right now. Try again in a minute."
+TOO_MANY = "Wait for your other replies to finish."
+
+
+def start_turn(user: dict, chat_id: int, body: NewMessage, files: list[dict]) -> tuple[str, list[dict]] | None:
+    """Saves the user's message and returns the chat's title and what the model
+    reads; None if the chat is gone."""
+    with get_db() as db:
+        chat = db.execute("SELECT * FROM chats WHERE id = ? AND user_id = ?", (chat_id, user["id"])).fetchone()
+        if chat is None:
+            return None
+        db.execute(
+            "INSERT INTO messages (chat_id, role, content, attachments) VALUES (?, 'user', ?, ?)",
+            (chat_id, body.content, json.dumps(body.attachments) if body.attachments else None),
+        )
+        title = chat["title"] or body.content[:60] or files[0]["name"]
+        db.execute(
+            "UPDATE chats SET title = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (title, chat_id),
+        )
+        recent = db.execute(
+            "SELECT role, content, attachments, trace FROM messages WHERE chat_id = ? "
+            "ORDER BY id DESC LIMIT ?",
+            (chat_id, HISTORY_LIMIT),
+        ).fetchall()
+    history = [{"role": "system", "content": system_prompt(user)}, *default_prompt_exchange(user)]
+    for row in reversed(recent):  # oldest first; recent[0] is the message just sent
+        history.extend(to_model_messages(user, row, latest=row is recent[0]))
+    return title, history
 
 
 def default_prompt_exchange(user: dict) -> list[dict]:
@@ -572,13 +633,22 @@ def record(user: dict, event: dict, steps: list[dict]) -> str:
     return ""
 
 
-def save_reply(chat_id: int, reply: str, steps: list[dict], turn: list[dict]) -> None:
-    """Stores the assistant's reply, if there's anything to keep."""
+def save_reply(chat_id: int, user_id: int, reply: str, steps: list[dict], turn: list[dict], db=None) -> bool:
+    """Stores the assistant's reply, if there's anything to keep. False if nothing was stored.
+
+    A reply is finished long after its chat was looked up, and the chat can be
+    deleted meanwhile. So the write itself names the chat and its owner: with no
+    such chat, nothing is written. (Chat ids are never reused, see db.py, so the
+    id can't have become another chat either.)"""
     if not (reply or steps):
-        return
+        return False
     trace = make_trace(turn) if steps else None
-    with get_db() as db:
-        db.execute(
-            "INSERT INTO messages (chat_id, role, content, steps, trace) VALUES (?, 'assistant', ?, ?, ?)",
-            (chat_id, reply, json.dumps(steps) if steps else None, json.dumps(trace) if trace else None),
-        )
+    insert = (
+        "INSERT INTO messages (chat_id, role, content, steps, trace) "
+        "SELECT id, 'assistant', ?, ?, ? FROM chats WHERE id = ? AND user_id = ?",
+        (reply, json.dumps(steps) if steps else None, json.dumps(trace) if trace else None, chat_id, user_id),
+    )
+    if db is not None:
+        return db.execute(*insert).rowcount > 0
+    with get_db() as own:
+        return own.execute(*insert).rowcount > 0

@@ -1,6 +1,10 @@
 """All settings, read once from environment variables or a local .env file."""
 
+from cryptography.fernet import Fernet
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+SECRET_CHARS = 32  # shorter than this, a signing secret can be guessed
 
 
 class Settings(BaseSettings):
@@ -59,6 +63,22 @@ class Settings(BaseSettings):
     # Speech-to-text runs on the CPU by default, leaving all the VRAM to the chat model.
     whisper_model: str = "small"
     whisper_device: str = "cpu"
+
+    @model_validator(mode="after")
+    def usable_secrets(self):
+        """The app refuses to start with a secret that protects nothing: whoever
+        knows the session secret can sign a cookie for any user id."""
+        how = 'python -c "import secrets; print(secrets.token_urlsafe(48))"'
+        if len(self.session_secret) < SECRET_CHARS or len(set(self.session_secret)) < 8:
+            raise ValueError(f"SESSION_SECRET must be at least {SECRET_CHARS} random characters. Make one with: {how}")
+        if self.computer_manager_url and len(self.manager_token) < SECRET_CHARS:
+            raise ValueError(f"MANAGER_TOKEN must be at least {SECRET_CHARS} random characters. Make one with: {how}")
+        if self.plugin_key:
+            try:
+                Fernet(self.plugin_key.encode())
+            except ValueError:
+                raise ValueError("PLUGIN_KEY is not a Fernet key. See .env.example for how to make one.") from None
+        return self
 
     @property
     def db_path(self) -> str:

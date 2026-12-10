@@ -46,10 +46,12 @@ def sign_in(info: dict) -> int:
     """The user's id: a new account on first login; name and picture refreshed on every later one."""
     with get_db() as db:
         return db.execute(
-            """INSERT INTO users (id, google_sub, email, name, picture) VALUES (
+            # full_access 1: a new account starts with full permission (existing databases
+            # still have the column's old default of 0, so it is said here).
+            """INSERT INTO users (id, google_sub, email, name, picture, full_access) VALUES (
                    (SELECT MAX(n) + 1 FROM (SELECT COALESCE(MAX(id), 0) AS n FROM users
                                            UNION ALL SELECT COALESCE(MAX(id), 0) FROM retired_users)),
-                   ?, ?, ?, ?)
+                   ?, ?, ?, ?, 1)
                ON CONFLICT (google_sub) DO UPDATE
                SET email = excluded.email, name = excluded.name, picture = excluded.picture
                RETURNING id""",

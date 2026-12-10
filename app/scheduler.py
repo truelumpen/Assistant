@@ -1,12 +1,19 @@
 """Runs scheduled tasks when they're due.
 
-A loop in the web app checks every CHECK_EVERY seconds. Each due task is
-claimed first (deleted, or moved to its next time if it repeats), so a crash
-or restart mid-run never runs it twice. Then it runs like a message from the
-user, in the chat it was asked in (with that chat's history, so it knows what
-came before; a new chat if that one is gone), with no one there to approve
-risky actions. The reply
-also goes to Telegram if the user connected it.
+A loop in the web app checks every CHECK_EVERY seconds and takes due tasks one
+at a time. A task is marked as started just before it runs, and taken off the
+schedule (or moved to its next time, if it repeats) when it has run. So a task
+that fails, or a restart in the middle, costs nothing but that one run: the
+tasks behind it are still there.
+
+A task found already marked when the app starts was cut off by a restart. It is
+not run again: it may have got as far as acting, and doing that twice is worse
+than once. Instead the user is told, in the task's chat, that it was interrupted.
+
+A task runs like a message from the user, in the chat it was asked in (with that
+chat's history, so it knows what came before; a new chat if that one is gone),
+with no one there to approve actions (see agent.run_tool). The reply also goes
+to Telegram if the user connected it.
 
 The server is off at night: tasks that came due meanwhile run as soon as it
 starts again, and the assistant is told how late it is.
@@ -14,13 +21,14 @@ starts again, and the assistant is told how late it is.
 
 import asyncio
 import logging
+import sqlite3
 from datetime import UTC, datetime, timedelta
 
-from app import agent
+from app import agent, llm
 from app.auth import load_user
 from app.chat import (
     HISTORY_LIMIT, SCHEDULED, default_prompt_exchange, files_in, record, save_reply, system_prompt,
-    to_model_messages,
+    to_model_messages, wipe_pending,
 )
 from app.db import get_db
 from app.plugins import store, telegram
@@ -35,19 +43,51 @@ SWEEP_EVERY = 3600  # seconds between sweeps for uploads nobody uses
 UNUSED_AFTER = timedelta(hours=24)  # a file picked but still not sent by then never will be
 
 
-def claim_due(now: datetime) -> list[dict]:
-    """The tasks due by `now`, each taken off the schedule (or moved to its next time)."""
+def claim_next(now: datetime) -> dict | None:
+    """The task that has been due longest, marked as started; None if nothing is due."""
     with get_db() as db:
-        due = db.execute("SELECT * FROM tasks WHERE run_at <= ? ORDER BY run_at", (to_stored(now),))
-        rows = [dict(r) for r in due]
-        for row in rows:
-            if row["repeat"]:
-                user = {"timezone": user_timezone(db, row["user_id"])}
-                later = next_run(from_stored(row["run_at"]), row["repeat"], user, now)
-                db.execute("UPDATE tasks SET run_at = ? WHERE id = ?", (to_stored(later), row["id"]))
-            else:
-                db.execute("DELETE FROM tasks WHERE id = ?", (row["id"],))
-    return rows
+        row = db.execute(
+            "UPDATE tasks SET started_at = ? WHERE id = (SELECT id FROM tasks WHERE run_at <= ? "
+            "AND started_at IS NULL ORDER BY run_at, id LIMIT 1) RETURNING *",
+            (to_stored(now), to_stored(now)),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def finish(row: dict, now: datetime) -> None:
+    """Takes a task that has run off the schedule, or moves it to its next time."""
+    with get_db() as db:
+        if row["repeat"]:
+            user = {"timezone": user_timezone(db, row["user_id"])}
+            later = next_run(from_stored(row["run_at"]), row["repeat"], user, now)
+            db.execute("UPDATE tasks SET run_at = ?, started_at = NULL WHERE id = ?", (to_stored(later), row["id"]))
+        else:
+            db.execute("DELETE FROM tasks WHERE id = ?", (row["id"],))
+
+
+INTERRUPTED = (
+    "This didn't finish: the server stopped or failed while it was running. It wasn't run again, "
+    "in case part of it was already done. Ask me if you still need it."
+)
+
+
+def tell_interrupted(row: dict) -> None:
+    """Says in the task's chat that its run was cut off."""
+    user = load_user(row["user_id"])
+    if user is not None:
+        post(user, row.get("chat_id"), f"{SCHEDULED} {row['task']}", row["task"], INTERRUPTED, [], [])
+
+
+def recover_interrupted(now: datetime | None = None) -> int:
+    """Called when the app starts: nothing is running yet, so every task still
+    marked as started was cut off by the restart. Returns how many there were."""
+    now = now or datetime.now(UTC)
+    with get_db() as db:
+        rows = [dict(r) for r in db.execute("SELECT * FROM tasks WHERE started_at IS NOT NULL ORDER BY run_at, id")]
+    for row in rows:
+        tell_interrupted(row)
+        finish(row, now)
+    return len(rows)
 
 
 def user_timezone(db, user_id: int) -> str:
@@ -96,17 +136,32 @@ async def run_task(row: dict, now: datetime) -> int | None:
         log.exception("Scheduled task %s failed", row["id"])
         reply = reply or "I couldn't do this scheduled task: the model was unreachable."
     # The messages appear only now, finished, so the page's notice shows the answer.
-    with get_db() as db:
-        if chat_id is None:
-            chat_id = db.execute(
-                "INSERT INTO chats (user_id, title) VALUES (?, ?) RETURNING id",
-                (user["id"], f"⏰ {row['task']}"[:60]),
-            ).fetchone()["id"]
-        else:
-            db.execute("UPDATE chats SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", (chat_id,))
-        db.execute("INSERT INTO messages (chat_id, role, content) VALUES (?, 'user', ?)", (chat_id, message))
-    save_reply(chat_id, reply, steps, agent.this_turn(history))
-    await tell_on_telegram(user, reply)
+    chat_id = post(user, chat_id, message, row["task"], reply, steps, agent.this_turn(history))
+    if chat_id is not None:
+        await tell_on_telegram(user, reply)
+    return chat_id
+
+
+def post(user: dict, chat_id: int | None, message: str, task: str, reply: str, steps: list[dict],
+         turn: list[dict]) -> int | None:
+    """Writes a task's message and its reply into the user's chat, all or nothing.
+    The run took a while: the chat may be gone by now (then a new one is made),
+    or the whole account (then nothing is written, and None returned)."""
+    try:
+        with get_db() as db:
+            # The owner is part of the statement: this only ever touches the user's own chat.
+            still_there = chat_id is not None and db.execute(
+                "UPDATE chats SET updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?", (chat_id, user["id"])
+            ).rowcount
+            if not still_there:
+                chat_id = db.execute(
+                    "INSERT INTO chats (user_id, title) VALUES (?, ?) RETURNING id",
+                    (user["id"], f"⏰ {task}"[:60]),
+                ).fetchone()["id"]
+            db.execute("INSERT INTO messages (chat_id, role, content) VALUES (?, 'user', ?)", (chat_id, message))
+            save_reply(chat_id, user["id"], reply, steps, turn, db=db)
+    except sqlite3.IntegrityError:
+        return None  # no such user any more
     return chat_id
 
 
@@ -126,8 +181,27 @@ async def tell_on_telegram(user: dict, reply: str) -> None:
 
 async def run_due(now: datetime | None = None) -> None:
     now = now or datetime.now(UTC)
-    for row in claim_due(now):  # one at a time: there's one GPU anyway
-        await run_task(row, now)
+    while True:  # one at a time: there's one GPU anyway
+        try:
+            # A task takes a place like any reply. With none free it stays on the
+            # schedule, untouched, for the next round.
+            llm.gate.enter()
+        except llm.Busy:
+            return
+        try:
+            row = claim_next(now)
+            if row is None:
+                return
+            try:
+                await run_task(row, now)
+            except Exception:
+                # Only this run is lost. Without this, the tasks behind it would wait
+                # for the next round, and this one would stay "started" until a restart.
+                log.exception("Scheduled task %s could not be run", row["id"])
+                tell_interrupted(row)
+            finish(row, now)
+        finally:
+            llm.gate.leave()
 
 
 def sweep_uploads(now: datetime | None = None) -> int:
@@ -157,6 +231,11 @@ def sweep_uploads(now: datetime | None = None) -> int:
 
 async def run_forever() -> None:
     last_sweep = 0.0
+    try:
+        if cut_off := recover_interrupted():
+            log.warning("%s scheduled tasks were interrupted by the last restart", cut_off)
+    except Exception:
+        log.exception("Could not look for interrupted tasks")
     while True:
         try:
             await run_due()
@@ -164,6 +243,8 @@ async def run_forever() -> None:
                 last_sweep = asyncio.get_running_loop().time()
                 if swept := await asyncio.to_thread(sweep_uploads):
                     log.info("Removed %s unused uploads", swept)
+                if left := await wipe_pending():
+                    log.warning("%s deleted accounts still have a cloud computer to erase", left)
         except Exception:
             log.exception("Scheduler round failed")
         await asyncio.sleep(CHECK_EVERY)

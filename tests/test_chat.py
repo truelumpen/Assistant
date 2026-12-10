@@ -134,7 +134,7 @@ def test_delete_account_erases_everything(client, alice, fake_model, monkeypatch
 
     monkeypatch.setattr(settings, "computer_manager_url", "http://manager")
     monkeypatch.setattr(computer, "wipe", wipe)
-    assert client.delete("/api/me").json() == {"ok": True}
+    assert client.delete("/api/me").json() == {"ok": True, "computer": "erased"}
     assert wiped == [alice["id"]]  # the cloud computer's saved disk goes too
 
     with get_db() as db:

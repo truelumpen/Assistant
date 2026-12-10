@@ -1,7 +1,7 @@
 import os
 
 # Settings are read at import time, so set them before the app is imported.
-os.environ["SESSION_SECRET"] = "test-secret"
+os.environ["SESSION_SECRET"] = "test-secret-only-for-the-test-suite-0123456789"
 os.environ["SCHEDULER"] = "false"  # tests run scheduled tasks by hand
 os.environ["PLUGIN_KEY"] = "Pq9k3J8V0m0u0Yx3mJm1o1Uu8o0c3c5Qm7S4bXyGx0A="  # a test-only Fernet key
 
@@ -18,7 +18,7 @@ from app.main import app
 def make_user(sub: str) -> dict:
     with get_db() as db:
         row = db.execute(
-            "INSERT INTO users (google_sub, email, name) VALUES (?, ?, ?) "
+            "INSERT INTO users (google_sub, email, name, full_access) VALUES (?, ?, ?, 0) "  # ask mode: approvals are what the tests check
             "ON CONFLICT (google_sub) DO UPDATE SET name = excluded.name "
             "RETURNING id, email, name, picture, full_access, default_prompt, timezone",
             (sub, f"{sub}@example.com", sub.title()),

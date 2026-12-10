@@ -1,5 +1,6 @@
 """SQLite storage: users, their chats and messages, and what the assistant remembers."""
 
+import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -10,7 +11,12 @@ from app.config import settings
 SCHEMA = """
 -- Ids of deleted accounts, never handed out again: sessions are signed cookies
 -- holding only the id, so a reused id would let an old login open the new account.
-CREATE TABLE IF NOT EXISTS retired_users (id INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS retired_users (
+    id             INTEGER PRIMARY KEY,
+    -- 0 while the account's cloud computer (its saved logins and files) still
+    -- waits to be erased: the scheduler keeps trying until the manager confirms.
+    computer_wiped INTEGER NOT NULL DEFAULT 1
+);
 
 CREATE TABLE IF NOT EXISTS users (
     id         INTEGER PRIMARY KEY,
@@ -18,15 +24,20 @@ CREATE TABLE IF NOT EXISTS users (
     email      TEXT NOT NULL,
     name       TEXT NOT NULL,
     picture    TEXT,
-    -- 0: ask before risky actions, 1: run them without asking
-    full_access INTEGER NOT NULL DEFAULT 0,
+    -- 0: ask before risky actions, 1: run them without asking (what a new account starts with)
+    full_access INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS chats (
-    id         INTEGER PRIMARY KEY,
+    -- AUTOINCREMENT: a deleted chat's id is never given to a new chat. A reply still
+    -- being written when its chat is deleted must find no chat, not someone else's.
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     title      TEXT,                   -- set from the first message
+    -- 1 once text from outside (a file, a web page, a tool's result) has been in the
+    -- chat: from then on, sending data out needs the user's OK (see app/agent.py).
+    outside_text INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -87,6 +98,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     run_at     TEXT NOT NULL,          -- next run, UTC "YYYY-MM-DD HH:MM:SS"
     repeat     TEXT NOT NULL DEFAULT '' CHECK (repeat IN ('', 'daily', 'weekdays', 'weekly')),
     chat_id    INTEGER,                -- where it was asked for, and where its replies go
+    started_at TEXT,                   -- set while it runs; still set after a restart: it was interrupted
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -106,13 +118,49 @@ def init_db() -> None:
             "users": ["default_prompt TEXT NOT NULL DEFAULT ''", "timezone TEXT NOT NULL DEFAULT 'UTC'",
                       # 0: fast responses, 1: the model reasons before each step
                       "reasoning INTEGER NOT NULL DEFAULT 0"],
-            "tasks": ["chat_id INTEGER"],
+            "tasks": ["chat_id INTEGER", "started_at TEXT"],
+            "chats": ["outside_text INTEGER NOT NULL DEFAULT 0"],
+            "retired_users": ["computer_wiped INTEGER NOT NULL DEFAULT 1"],
         }
         for table, wanted in added.items():
             columns = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
             for column in wanted:
                 if column.split()[0] not in columns:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+    keep_chat_ids()
+
+
+def keep_chat_ids() -> None:
+    """Databases from before chats had AUTOINCREMENT: rebuilds the table with it,
+    keeping every chat and its id. SQLite can't add it to an existing column."""
+    conn = sqlite3.connect(settings.db_path, isolation_level=None)  # we say BEGIN and COMMIT ourselves
+    try:
+        made = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chats'").fetchone()[0]
+        if "PRIMARY KEY AUTOINCREMENT" in made.upper():
+            return
+        # Off for the swap: with it on, dropping the old table would delete every message.
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            # Built beside the old one, then renamed into its place: the messages'
+            # reference to "chats" is by name, and so ends up on the new table.
+            create = re.search(r"CREATE TABLE IF NOT EXISTS chats \(.*?\n\);", SCHEMA, re.DOTALL).group()
+            conn.execute(create.replace("IF NOT EXISTS chats", "chats_new"))
+            conn.execute(
+                "INSERT INTO chats_new (id, user_id, title, outside_text, created_at, updated_at) "
+                "SELECT id, user_id, title, outside_text, created_at, updated_at FROM chats"
+            )
+            conn.execute("DROP TABLE chats")
+            conn.execute("ALTER TABLE chats_new RENAME TO chats")
+            conn.execute("CREATE INDEX IF NOT EXISTS chats_by_user ON chats(user_id, updated_at)")
+            if conn.execute("PRAGMA foreign_key_check").fetchall():
+                raise RuntimeError("The chats table could not be rebuilt without breaking its messages.")
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.close()
 
 
 @contextmanager
