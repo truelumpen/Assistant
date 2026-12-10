@@ -4,13 +4,14 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from conftest import tools_for
 from mcp import Client
 from mcp.server.mcpserver import MCPServer
 
 from app.config import settings
 from app.db import get_db
 from app.plugins import connectors, oauth, store, telegram
-from app.plugins.registry import PLUGINS, tools_for
+from app.plugins.registry import PLUGINS
 
 
 @pytest.fixture

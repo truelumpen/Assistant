@@ -260,8 +260,3 @@ def groups_for(user: dict) -> dict[str, list[Tool]]:
     if mcp := [t for t in connectors.tools_for(user["id"]) if t.name not in own]:
         groups["connectors"] = mcp
     return groups
-
-
-def tools_for(user: dict) -> dict[str, Tool]:
-    """All of them, by name."""
-    return {t.name: t for tools in groups_for(user).values() for t in tools}

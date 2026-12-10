@@ -280,7 +280,7 @@ def going_round(fingerprints: list[str]) -> bool:
 
 # ---------- Garbage collection: what the model reads before each round ----------
 
-# Measured on qwen3.5:9b (evals/context.md): past this many prompt tokens it more
+# Measured on qwen3.5:9b: past this many prompt tokens it more
 # often stops mid-task. The window itself (num_ctx) is larger, for the reply.
 CONTEXT_BUDGET = 12000
 IMAGE_TOKENS = 1300  # about what qwen's vision encoder makes of one 1280x800 screenshot

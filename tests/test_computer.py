@@ -59,7 +59,7 @@ def test_live_view_needs_a_computer_on_this_server(client, alice, monkeypatch):
 
 
 def test_the_cloud_computer_is_built_in_when_the_server_runs_one(client, alice, monkeypatch):
-    from app.plugins.registry import tools_for
+    from conftest import tools_for
 
     monkeypatch.setattr(settings, "computer_manager_url", "")
     assert "browser_open" not in tools_for(alice) and not client.get("/api/me").json()["computer"]

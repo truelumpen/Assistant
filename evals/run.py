@@ -8,8 +8,9 @@ computer. Run on the server, inside the app container:
     ./evals/run.sh length tools    # only some cases
 
 Each case runs a few times, because the model samples: a pass rate says more
-than one lucky run. Evals use a throwaway database (run.sh sets DATA_DIR) and
-test user 999, so nobody's real chats or cloud computer are touched.
+than one lucky run. Evals use a throwaway database (run.sh makes a fresh
+folder for each run and sets DATA_DIR) and a test user whose id no account can
+have, so nobody's real chats or cloud computer are touched.
 """
 
 import asyncio
@@ -32,7 +33,11 @@ from app.main import app
 from app.plugins import computer, store
 from app.tools import tasks
 
-USER_ID = 999
+# Below zero on purpose. The cloud computer and its saved data are named after the
+# user's id on the shared manager, not in the throwaway database, and real ids
+# count up from 1: with a number like 999, wiping "the eval computer" would one
+# day wipe a real person's.
+USER_ID = -1
 TIMEZONE = "America/Chicago"
 BUYSEN = "https://buysen.truelumpen.dev"
 
@@ -163,6 +168,15 @@ def clicks_by_position(*any_of: str):
         ok = "browser_click_at" in r.tools and any(a.lower() in text for a in any_of)
         return ok, f"tools: {r.tools}; ...{r.text[-260:]!r}"
     return check
+
+
+def buysen_account() -> str:
+    """A new Buysen account name for one run, written down so run.sh can remove
+    exactly the accounts the evals made, and nobody else's."""
+    name = f"eval-{secrets.token_hex(3)}"
+    with open(os.path.join(settings.data_dir, "buysen-users.txt"), "a") as made:
+        made.write(name + "\n")
+    return name
 
 
 def bought(item: str):
@@ -346,7 +360,7 @@ CASES = [
          browses("."), runs=2),
     Case("buy on Buysen with the cloud computer", "computer",
          # A new Buysen account each run, so an earlier run's purchase can't count.
-         lambda: [f"Go to {BUYSEN}/ with the cloud computer, log in as eval-{secrets.token_hex(3)}, "
+         lambda: [f"Go to {BUYSEN}/ with the cloud computer, log in as {buysen_account()}, "
                   "buy a phone charger and tell me when it's done."],
          bought("charger"), runs=2),
     # Other sites than Buysen: the instructions must work anywhere.
@@ -392,22 +406,25 @@ def run(groups: set[str]) -> str:
             db.execute("UPDATE users SET reasoning = ? WHERE id = ?", (os.environ.get("REASONING") == "1", USER_ID))
         # Fresh on every request: cases change the user's settings.
         app.dependency_overrides[current_user] = lambda: load_user(USER_ID)
-        for case in cases:
-            for _ in range(case.runs):
-                store.set_enabled(USER_ID, "memory", True)  # every run starts from the defaults
-                with get_db() as db:
-                    db.execute("UPDATE users SET default_prompt = '' WHERE id = ?", (USER_ID,))
-                if case.setup:
-                    case.setup(client)
-                if case.runner:
-                    reply = case.runner(client)
-                else:
-                    reply = chat(client, case.prompts() if callable(case.prompts) else case.prompts)
-                passed, note = case.check(reply)
-                case.results.append((passed, reply.seconds, note))
-                print(f"{'PASS' if passed else 'FAIL'}  {case.name}: {note}", file=sys.stderr, flush=True)
-        if any(c.group == "computer" for c in cases):
-            asyncio.run(computer.wipe({"id": USER_ID}))
+        try:
+            for case in cases:
+                for _ in range(case.runs):
+                    store.set_enabled(USER_ID, "memory", True)  # every run starts from the defaults
+                    with get_db() as db:
+                        db.execute("UPDATE users SET default_prompt = '' WHERE id = ?", (USER_ID,))
+                    if case.setup:
+                        case.setup(client)
+                    if case.runner:
+                        reply = case.runner(client)
+                    else:
+                        reply = chat(client, case.prompts() if callable(case.prompts) else case.prompts)
+                    passed, note = case.check(reply)
+                    case.results.append((passed, reply.seconds, note))
+                    print(f"{'PASS' if passed else 'FAIL'}  {case.name}: {note}", file=sys.stderr, flush=True)
+        finally:
+            # Also when a case crashed: the eval computer doesn't stay behind, running.
+            if any(c.group == "computer" for c in cases):
+                asyncio.run(computer.wipe({"id": USER_ID}))
     return report(cases)
 
 

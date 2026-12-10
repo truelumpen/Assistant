@@ -83,3 +83,10 @@ def fake_model(monkeypatch):
     model = FakeModel()
     monkeypatch.setattr(llm, "stream_chat", model.stream_chat)
     return model
+
+
+def tools_for(user: dict) -> dict:
+    """Every tool the user has, by name. Only the tests want them this way."""
+    from app.plugins.registry import groups_for
+
+    return {t.name: t for tools in groups_for(user).values() for t in tools}

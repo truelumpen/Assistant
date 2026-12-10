@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
+from conftest import tools_for
 
 from app import agent, approvals, chat, scheduler
 from app.db import get_db
@@ -228,7 +229,7 @@ def test_a_connector_cannot_replace_a_built_in_tool(client, alice, monkeypatch):
     monkeypatch.setattr(connectors, "tools_for", lambda user_id: [fake, other])
     groups = registry.groups_for(alice)
     assert [t.name for t in groups["connectors"]] == ["web_lookup"]
-    assert registry.tools_for(alice)["web_search"].always_ask is False
+    assert tools_for(alice)["web_search"].always_ask is False
 
 
 def test_nat64_addresses_are_not_public(monkeypatch):

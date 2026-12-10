@@ -16,11 +16,15 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
 ```
 
 - **Agent loop.** The model can call tools. Their results go back to the model,
-  and it keeps going until it can answer, up to twelve rounds (`app/agent.py`).
+  and it keeps going until it can answer, up to 30 rounds, then one
+  last round without tools to say what's done and what's left (`app/agent.py`).
   Each tool is a small async function with a description (`app/tools/`).
 - **Approval gate.** Tools that act on the world are marked `risky`. In
   "Ask me first" mode the reply pauses on an Allow/Deny card until the user
-  decides (`app/approvals.py`). Users can switch to full permission in Settings.
+  decides (`app/approvals.py`); that covers clicks, keys and typing in the cloud
+  browser too. New accounts start with full permission (no cards while you chat)
+  and can switch in Settings. The decision is made on the server when the tool
+  runs, from the settings as they are at that moment, not from what the page shows.
 - **Memory.** The model saves short facts with `remember`. They go into
   every new conversation and can be reviewed and deleted in Settings.
 - **Files, images and voice.** Uploaded documents (PDF, Word, text, code)
@@ -29,8 +33,11 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
   which leaves all the VRAM for the chat model. The text lands in the message
   box so you can check it before sending (`app/uploads.py`, `app/voice.py`).
 - **Scheduled tasks.** "Remind me tomorrow at 5 pm" saves a task; a loop in the
-  app runs it at that time in a new chat, without approvals (risky steps are
-  declined and explained), and sends the reply to Telegram if connected. The
+  app runs it at that time and answers in the chat it was asked in. Nobody is
+  there to ask, so whatever the permission setting, a scheduled run only reads
+  and reports: risky steps are declined and explained. The reply also goes to
+  Telegram if connected. A run cut short by a restart is reported, not run
+  again: it may already have done something. The
   model names the day ("tomorrow", "friday") and time, and the code does the
   date arithmetic: the 9B model got "tomorrow" wrong. Times follow the user's
   timezone (from the browser); tasks due while the server sleeps run when it
@@ -55,12 +62,13 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
   guessing pixels, which a 9B model does far more reliably. Isolation, in layers:
   - only the **computer manager** (`sandbox/manager/`) can touch Docker, and it
     only ever starts one fixed image, for "user N", with fixed limits
-    (1 CPU, 1 GB, no capabilities, read-only system, no privilege escalation);
+    (1 CPU, 3 GB, no capabilities, read-only system, no privilege escalation);
   - computers sit on an **internal network**; their only way out is a **proxy**
     that refuses private and local addresses (`sandbox/proxy/squid.conf`);
   - each computer obeys only **its own token**, so computers can't command each other;
   - idle computers stop after 15 minutes; logins persist in a per-user volume
-    until the user presses Reset.
+    until the user presses Reset. A volume past `COMPUTER_DISK_MB` (2 GB) stops
+    its computer until Reset. This is checked every 30 seconds, not a hard quota.
 - **My computer.** A one-file bridge (`bridge/assistant-bridge.py`, standard
   library only) lets the assistant list, read and write files and run commands
   on the user's own Linux or Mac. It pairs with a one-time code and then only
@@ -80,7 +88,8 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
   `for_window [title="^Assistant mini$"] floating enable, sticky enable`.
 - **Safe web reading.** `open_page` refuses localhost and private-network
   addresses, including through redirects, and connects to the very address it
-  checked (no DNS rebinding), so the server can't be turned against its own network.
+  checked, so a name can't pass the check and then lead into the server's own
+  network. Custom connectors go through the same kind of check on every request.
 - **Prompt injection.** Once text from outside (a page, an email, a file) is in
   a chat, the ways to send data out need approval: a link that didn't appear in
   the chat or a tool's result, typing text the user didn't write, commands, and
@@ -106,6 +115,9 @@ automatically, each case run several times because the model samples. They
 cover answer length, looking facts up, tool choice, switched-off plugins, the default prompt, scheduled tasks and a full purchase on
 [Buysen](https://buysen.truelumpen.dev) with the cloud computer, which only
 passes if the purchase really shows on Buysen's own purchases page.
+
+Each run has its own throwaway database folder and a test user whose id no
+account can have, and removes only the Buysen accounts it created itself.
 
 ```bash
 ./evals/run.sh            # on the server; writes evals/results.md
@@ -148,6 +160,7 @@ Tests use a fake model, so they need no GPU:
 
 ```bash
 uv run pytest
+node --test tests/frontend/    # what the page does when the server says no
 ```
 
 ## Deploy
