@@ -484,11 +484,15 @@ async def run_tool(
         # that answer goes to the model and the tool doesn't run.
         early = await tool.before(user, args) if tool.before else None
         needs_ok = early is None and (tool.risky or careful)
-        if needs_ok and unattended:
+        asks = needs_ok and (tool.always_ask or not account["full_access"])
+        # A scheduled run does what a chat would do without asking: everything, with
+        # full permission. What a chat would ask about is declined, since nobody is
+        # there to answer. And a task never schedules another: it could go on for ever.
+        if unattended and (asks or name == "schedule_task"):
             yield {"type": "tool_end", "status": "declined"}
             yield {"type": "result", "text": UNATTENDED}
             return
-        if needs_ok and (tool.always_ask or not account["full_access"]):
+        if asks:
             approval_id = approvals.open_request(user["id"])
             try:
                 yield {"type": "approval", "id": approval_id, "label": label, "args": args}

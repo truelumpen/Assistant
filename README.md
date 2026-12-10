@@ -33,9 +33,11 @@ Browser ── HTTPS ── Cloudflare Tunnel ── FastAPI app ── Ollama (
   which leaves all the VRAM for the chat model. The text lands in the message
   box so you can check it before sending (`app/uploads.py`, `app/voice.py`).
 - **Scheduled tasks.** "Remind me tomorrow at 5 pm" saves a task; a loop in the
-  app runs it at that time and answers in the chat it was asked in. Nobody is
-  there to ask, so whatever the permission setting, a scheduled run only reads
-  and reports: risky steps are declined and explained. The reply also goes to
+  app runs it at that time and answers in the chat it was asked in. With full
+  permission a scheduled run can do what a chat can. Whatever a chat would ask
+  about (everything risky in "Ask me first" mode, and connector tools always) is
+  declined and explained, since nobody is there to answer; and a task can't
+  schedule another. The reply also goes to
   Telegram if connected. A run cut short by a restart is reported, not run
   again: it may already have done something. The
   model names the day ("tomorrow", "friday") and time, and the code does the

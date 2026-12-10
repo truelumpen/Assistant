@@ -90,9 +90,9 @@ def test_repeats_keep_the_local_time_across_daylight_saving():
 
 
 @pytest.mark.parametrize("full_access", [False, True])
-def test_unattended_turns_decline_risky_actions_at_once(client, alice, fake_model, monkeypatch, full_access):
-    """Also with full permission: that setting is about not being asked while the
-    user is there, and nobody is there when a scheduled task runs."""
+def test_unattended_turns_act_as_a_chat_would_without_asking(client, alice, fake_model, monkeypatch, full_access):
+    """With full permission a scheduled run does what a chat does. With "Ask me first"
+    the action is declined at once: nobody is there to answer."""
     ran = []
 
     async def run(user):
@@ -108,14 +108,16 @@ def test_unattended_turns_decline_risky_actions_at_once(client, alice, fake_mode
         return [e async for e in agent.run_turn(alice, [], unattended=True)]
 
     events = asyncio.run(go())
-    assert ran == [] and not any(e["type"] == "approval" for e in events)
-    assert "aren't here" in fake_model.seen[1][-1]["content"]
+    assert not any(e["type"] == "approval" for e in events)
+    assert ran == ([1] if full_access else [])
+    assert ("aren't here" in fake_model.seen[1][-1]["content"]) is not full_access
 
 
 @pytest.mark.parametrize("full_access", [False, True])
-def test_a_scheduled_task_cannot_click_run_commands_use_connectors_or_reschedule(
+def test_what_a_scheduled_task_may_do_with_the_real_tools(
         client, alice, fake_model, monkeypatch, full_access):
-    """The real tools, through the scheduler: what changes something is declined, reading is not."""
+    """Through the scheduler. Full permission: the browser and shell work as in a chat.
+    Ask me first: only reading. Never: connectors (they always ask) and rescheduling itself."""
     from app.config import settings
     from app.plugins import computer, connectors
 
@@ -149,9 +151,13 @@ def test_a_scheduled_task_cannot_click_run_commands_use_connectors_or_reschedule
 
     asyncio.run(scheduler.run_due(now=datetime(2999, 1, 1, 9, 0, 30, tzinfo=UTC)))
 
-    assert called == ["browser/open"]  # the page was read; nothing else reached the browser, shell or connector
-    declined = [m["content"] for m in fake_model.seen[-1] if m["role"] == "tool"][1:]
-    assert len(declined) == 6 and all("aren't here" in text for text in declined)
+    declined = [m["content"] for m in fake_model.seen[-1] if m["role"] == "tool" and "aren't here" in m["content"]]
+    assert "connector" not in called
+    if full_access:
+        assert {"browser/open", "browser/click", "browser/keys", "browser/type", "shell"} <= set(called), called
+        assert len(declined) == 2  # the connector and the rescheduling
+    else:
+        assert called == ["browser/open"] and len(declined) == 6
     assert client.get("/api/tasks").json() == []  # and it didn't put itself back on the schedule
 
 
