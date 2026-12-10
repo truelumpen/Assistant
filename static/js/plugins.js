@@ -1,14 +1,12 @@
 // The Plugins panel: a card with a switch per plugin, and custom connectors.
 
-import { api, errorMessage } from "./api.js";
+import { api, problem } from "./api.js";
 import { els } from "./state.js";
 
 // Line icons (inner SVG paths, 24x24 grid) for Assistant's own plugins.
 const ICONS = {
-  web: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   tasks: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M5 3 2 6M19 3l3 3"/>',
   memory: '<path d="M12 3a6 6 0 0 0-4 10.5V17h8v-3.5A6 6 0 0 0 12 3z"/><path d="M9 21h6"/>',
-  computer: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M7 8h4M7 11h7"/><path d="M8 20h8M12 16v4"/>',
   device: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 8l3 2.5L8 13M13 13h3"/><path d="M6 20h12"/>',
   default: '<path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/>',
 };
@@ -52,11 +50,30 @@ export function toast(text) {
   toast.timer = setTimeout(() => (els.toast.hidden = true), 4000);
 }
 
+// Draws the cards from what the server has. Called after every change, working
+// or not: a switch then shows the plugin's real state, never the click.
 async function load() {
-  const { plugins, connectors } = await (await api("/api/plugins")).json();
-  els.pluginGrid.replaceChildren(...plugins.map(card));
-  els.connectorList.replaceChildren(...connectors.map(connectorRow));
-  return plugins;
+  try {
+    const { plugins, connectors } = await (await api("/api/plugins")).json();
+    els.pluginGrid.replaceChildren(...plugins.map(card));
+    els.connectorList.replaceChildren(...connectors.map(connectorRow));
+    return plugins;
+  } catch (err) {
+    toast(problem(err, "Couldn't load your plugins."));
+    return [];
+  }
+}
+
+// One change on the server, then the cards again. Says so if it didn't work.
+async function change(path, options, failed) {
+  try {
+    return await (await api(path, options)).json();
+  } catch (err) {
+    toast(problem(err, failed));
+    return null;
+  } finally {
+    await load();
+  }
 }
 
 function card(plugin) {
@@ -91,8 +108,8 @@ function card(plugin) {
     disconnect.textContent = "Disconnect";
     disconnect.onclick = async () => {
       if (!confirm(`Disconnect ${plugin.name}? Assistant will forget its access.`)) return;
-      await api(`/api/plugins/${plugin.id}/connection`, { method: "DELETE" });
-      load();
+      await change(`/api/plugins/${plugin.id}/connection`, { method: "DELETE" },
+        `${plugin.name} is still connected: disconnecting didn't work.`);
     };
     text.append(disconnect);
   }
@@ -120,18 +137,14 @@ function toggle(plugin) {
     checked: plugin.enabled && plugin.status === "ready",
     disabled: plugin.status === "unavailable",
     label: `${plugin.name} on or off`,
-    onChange: async (enabled, input) => {
-      const resp = await api(`/api/plugins/${plugin.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ enabled }),
-      });
-      const result = await resp.json();
+    onChange: async (enabled) => {
+      const result = await change(`/api/plugins/${plugin.id}`,
+        { method: "PUT", body: JSON.stringify({ enabled }) }, `${plugin.name} wasn't switched ${enabled ? "on" : "off"}.`);
+      if (!result) return;
       document.dispatchEvent(new Event("plugins-changed"));
-      if (result.connect_url || result.pair_command) {
-        input.checked = false; // it turns on once the account is linked
-        if (result.pair_command) showPairing(plugin, result.pair_command);
-        else startConnect(plugin, result.connect_url);
-      }
+      // An unconnected plugin turns on once its account is linked.
+      if (result.pair_command) showPairing(plugin, result.pair_command);
+      else if (result.connect_url) startConnect(plugin, result.connect_url);
     },
   });
 }
@@ -195,16 +208,14 @@ function connectorRow(connector) {
   const remove = document.createElement("button");
   remove.className = "link-btn small";
   remove.textContent = "Remove";
-  remove.onclick = async () => {
-    await api(`/api/connectors/${connector.id}`, { method: "DELETE" });
-    load();
-  };
+  remove.onclick = () => change(`/api/connectors/${connector.id}`, { method: "DELETE" },
+    `${connector.name} wasn't removed.`);
 
   const sw = makeSwitch({
     checked: connector.enabled,
     label: `${connector.name} on or off`,
-    onChange: (enabled) =>
-      api(`/api/connectors/${connector.id}`, { method: "PUT", body: JSON.stringify({ enabled }) }),
+    onChange: (enabled) => change(`/api/connectors/${connector.id}`,
+      { method: "PUT", body: JSON.stringify({ enabled }) }, `${connector.name} wasn't switched ${enabled ? "on" : "off"}.`),
   });
 
   li.append(text, remove, sw);
@@ -218,21 +229,22 @@ els.connectorForm.onsubmit = async (e) => {
   button.disabled = true;
   button.textContent = "Connecting…";
   els.connectorError.hidden = true;
-  const resp = await api("/api/connectors", {
-    method: "POST",
-    body: JSON.stringify(Object.fromEntries(form)),
-  });
-  button.disabled = false;
-  button.textContent = "Add";
-  if (!resp.ok) {
-    els.connectorError.textContent = await errorMessage(resp, "Couldn't add that connector.");
+  try {
+    const resp = await api("/api/connectors", {
+      method: "POST",
+      body: JSON.stringify(Object.fromEntries(form)),
+    });
+    const added = await resp.json();
+    els.connectorForm.reset();
+    toast(`${added.name} added with ${added.tools.length} tools`);
+    load();
+  } catch (err) {
+    els.connectorError.textContent = problem(err, "Couldn't add that connector.");
     els.connectorError.hidden = false;
-    return;
+  } finally {
+    button.disabled = false;  // also when the connection dropped: the form must stay usable
+    button.textContent = "Add";
   }
-  const added = await resp.json();
-  els.connectorForm.reset();
-  toast(`${added.name} added with ${added.tools.length} tools`);
-  load();
 };
 
 // ---------- Opening ----------

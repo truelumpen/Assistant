@@ -1,6 +1,6 @@
 // Voice input: record from the mic, show live volume bars, send the clip to Whisper.
 
-import { api } from "./api.js";
+import { api, problem } from "./api.js";
 import { autoGrow, updateSendButton } from "./composer.js";
 import { els } from "./state.js";
 
@@ -89,12 +89,16 @@ async function stop(transcribe) {
   els.mic.classList.add("transcribing");
   const form = new FormData();
   form.append("audio", new Blob(chunks, { type: chunks[0]?.type }), "clip");
-  const resp = await api("/api/transcribe", { method: "POST", body: form });
-  els.mic.classList.remove("transcribing");
-  if (!resp.ok) return alert("Couldn't understand that recording.");
+  let text;
+  try {
+    ({ text } = await (await api("/api/transcribe", { method: "POST", body: form })).json());
+  } catch (err) {
+    return alert(problem(err, "Couldn't understand that recording."));
+  } finally {
+    els.mic.classList.remove("transcribing");  // also after a lost connection: the mic must work again
+  }
 
   // The text goes into the box, not straight to the chat, so it can be checked first.
-  const { text } = await resp.json();
   els.input.value = [els.input.value.trim(), text].filter(Boolean).join(" ");
   autoGrow();
   updateSendButton();

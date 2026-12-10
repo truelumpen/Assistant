@@ -1,7 +1,7 @@
 // Drawing messages: text, attachments, tool steps, approval cards, and the
 // "Thinking…" placeholder. Also reads the streamed reply as it arrives.
 
-import { api } from "./api.js";
+import { api, problem } from "./api.js";
 import { els, state } from "./state.js";
 
 export function renderMarkdown(text) {
@@ -181,11 +181,20 @@ function addApproval(stepList, event) {
     btn.textContent = label;
     btn.className = approved ? "primary" : "";
     btn.onclick = async () => {
-      card.remove();
-      await api(`/api/approvals/${event.id}`, {
-        method: "POST",
-        body: JSON.stringify({ approved }),
-      });
+      buttons.querySelectorAll("button").forEach((b) => (b.disabled = true));
+      try {
+        await api(`/api/approvals/${event.id}`, {
+          method: "POST",
+          body: JSON.stringify({ approved }),
+        });
+        card.remove();  // the answer arrived
+      } catch (err) {
+        // 404: the question is no longer open (it timed out, or the reply ended).
+        if (err.status === 404) return card.remove();
+        // Not delivered: the question stays, so the answer can be given again.
+        question.textContent = `Allow: ${event.label}? (${problem(err, "Your answer didn't arrive. Try again.")})`;
+        buttons.querySelectorAll("button").forEach((b) => (b.disabled = false));
+      }
     };
     buttons.append(btn);
   }

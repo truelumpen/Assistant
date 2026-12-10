@@ -11,7 +11,7 @@ export const els = {
   defaultPrompt: $("default-prompt"), promptSaved: $("prompt-saved"), taskList: $("task-list"), notify: $("notify"),
   pair: $("pair"), pairCommand: $("pair-command"), copyPair: $("copy-pair"), closePair: $("close-pair"),
   title: $("chat-title"), messages: $("messages"), empty: $("empty"),
-  composer: $("composer"), input: $("input"), send: $("send"),
+  composer: $("composer"), input: $("input"), send: $("send"), reasoning: $("reasoning"), reasoningLabel: $("reasoning-label"),
   pending: $("pending"), attach: $("attach"), fileInput: $("file-input"), mic: $("mic"),
   inputRow: $("input-row"), recorder: $("recorder"), bars: $("bars"),
   recordTime: $("record-time"), recordCancel: $("record-cancel"), recordDone: $("record-done"),

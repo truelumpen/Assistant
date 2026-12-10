@@ -1,8 +1,10 @@
 // The message box: typing, attaching files, and sending.
 
-import { api, errorMessage } from "./api.js";
+import { api, ApiError, problem } from "./api.js";
 import { ensureChat, setTitle } from "./chats.js";
 import { addMessage, readStream, showStopped, showWaiting } from "./messages.js";
+import { toast } from "./plugins.js";
+import { saveSettings } from "./settings.js";
 import { els, state } from "./state.js";
 
 export function updateSendButton() {
@@ -35,37 +37,43 @@ export const hooks = { onComputer: null };
 
 async function sendMessage(text, attachments) {
   setReplying(true);
-  const chatId = await ensureChat();
-
-  addMessage("user", text, [], attachments);
-  const reply = addMessage("assistant");
-  showWaiting(reply);
-
+  let reply = null;
   stopper = new AbortController();
+  // Everything that can fail is inside the try, so the box always comes back to life.
   try {
+    const chatId = await ensureChat();
+    addMessage("user", text, [], attachments);
+    reply = addMessage("assistant");
+    showWaiting(reply);
     const resp = await api(`/api/chats/${chatId}/messages`, {
       method: "POST",
       signal: stopper.signal,
       body: JSON.stringify({ content: text, attachments: attachments.map((f) => f.id) }),
     });
-    if (!resp.ok) {
-      reply.msg.querySelector(".thinking")?.remove();
-      reply.msg.className = "msg notice";
-      reply.bubble.textContent = await errorMessage(resp);
-      return;
-    }
     await readStream(resp, reply, { onTitle: setTitle, onComputer: hooks.onComputer });
-  } catch {
-    if (stopper.signal.aborted) {
+  } catch (err) {
+    if (!reply) {
+      // The chat couldn't even be started: nothing was sent, so give the message back.
+      restoreDraft(text, attachments);
+      toast(problem(err, "Couldn't start a chat. Your message is back in the box."));
+    } else if (stopper.signal.aborted) {
       showStopped(reply);
     } else {
+      // The server said no (busy, too many replies, ...) or the connection dropped.
       reply.msg.querySelector(".thinking")?.remove();
-      reply.msg.className = "msg error";
-      reply.bubble.textContent = "Connection lost. Please try again.";
+      reply.msg.className = err instanceof ApiError ? "msg notice" : "msg error";
+      reply.bubble.textContent = problem(err, "Connection lost. Please try again.");
     }
   } finally {
     setReplying(false);
   }
+}
+
+function restoreDraft(text, attachments) {
+  els.input.value = text;
+  state.pending = attachments;
+  renderPending();
+  autoGrow();
 }
 
 els.composer.addEventListener("submit", (e) => {
@@ -130,18 +138,41 @@ async function uploadFile(file) {
 
   const form = new FormData();
   form.append("file", file);
-  const resp = await api("/api/uploads", { method: "POST", body: form });
-  if (resp.ok) {
+  try {
+    const resp = await api("/api/uploads", { method: "POST", body: form });
     Object.assign(entry, await resp.json(), { uploading: false });
-  } else {
+  } catch (err) {
     state.pending = state.pending.filter((f) => f !== entry);
-    alert(await errorMessage(resp, `Couldn't upload ${file.name}.`));
+    alert(problem(err, `Couldn't upload ${file.name}.`));
+  } finally {
+    renderPending();  // also after a lost connection: no chip left "uploading", no Send left disabled
   }
-  renderPending();
 }
 
 els.attach.onclick = () => els.fileInput.click();
 els.fileInput.onchange = () => {
   [...els.fileInput.files].forEach(uploadFile);
   els.fileInput.value = "";  // so picking the same file again still fires
+};
+
+// ---------- Fast or reasoning ----------
+// A switch beside the send arrow: off, the model answers straight away; on, it
+// thinks before every step (better on hard questions, several times slower).
+
+export function showReasoning() {
+  const on = Boolean(state.me?.reasoning);
+  els.reasoning.setAttribute("aria-pressed", on);
+  els.reasoningLabel.textContent = on ? "Reasoning" : "Fast";
+  els.reasoning.title = on
+    ? "Reasoning is on: it thinks before each step. Slower. Click for fast answers."
+    : "Fast answers. Click to make it think before each step (slower, better on hard questions).";
+}
+
+els.reasoning.onclick = async () => {
+  try {
+    await saveSettings({ reasoning: !state.me.reasoning });
+  } catch (err) {
+    toast(problem(err, "Couldn't change that. It stays as it was."));
+  }
+  showReasoning();  // what the server has now, whether the save worked or not
 };

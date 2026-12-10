@@ -25,7 +25,12 @@ els.popOut.onclick = () => {
 
 async function refreshPopOut() {
   if (isMini) return;
-  const { plugins } = await (await api("/api/plugins")).json();
+  let plugins;
+  try {
+    ({ plugins } = await (await api("/api/plugins")).json());
+  } catch {
+    return;  // the button stays as it was
+  }
   const device = plugins.find((p) => p.id === "device");
   els.popOut.hidden = !(device?.enabled && device.status === "ready");
 }

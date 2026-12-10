@@ -56,6 +56,11 @@
           <button type="button" class="tool-btn" id="mic" aria-label="Voice input" title="Voice input">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1M12 18v4"/></svg>
           </button>
+          <!-- Fast answers, or reasoning before each step: a switch that says which, lit while reasoning is on. -->
+          <button type="button" class="reason-btn" id="reasoning" aria-pressed="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z"/></svg>
+            <span id="reasoning-label">Fast</span>
+          </button>
           <button type="submit" class="send" id="send" aria-label="Send">↑</button>
         </div>
         <!-- Shown instead of the row above while recording a voice message. -->
@@ -104,19 +109,14 @@
           <label><input type="radio" name="theme" value="light"> Light</label>
           <label><input type="radio" name="theme" value="dark"> Dark</label>
         </div>
-        <h3>Responses</h3>
-        <div class="segmented" role="radiogroup">
-          <label><input type="radio" name="reasoning" value="fast"> Fast responses</label>
-          <label><input type="radio" name="reasoning" value="complex"> Complex reasoning</label>
-        </div>
-        <p class="muted small" style="margin-top:12px">Complex reasoning thinks before every step. Better on hard
-          questions, several times slower, and each browser step waits longer.</p>
+        <p class="muted small" style="margin-top:12px">Fast answers or reasoning: the switch beside the send arrow.
+          With Reasoning, the assistant thinks before every step: better on hard questions, several times slower.</p>
       </div>
 
       <div class="settings-panel plugins" data-panel="plugins" role="tabpanel" hidden>
         <h3>Plugins</h3>
-        <p class="muted small">Switch on what Assistant may use. Actions like sending or deleting
-      still ask you first, unless you chose full permission under Permissions.</p>
+        <p class="muted small">Switch on what Assistant may use. With "Ask me first" under Permissions,
+      actions like sending or deleting still ask you each time.</p>
     <div class="plugin-grid" id="plugin-grid"></div>
 
     <h3>Custom connectors</h3>
@@ -146,20 +146,24 @@
       <div class="settings-panel" data-panel="schedules" role="tabpanel" hidden>
         <h3>Scheduled tasks</h3>
         <p class="muted small">Reminders and jobs the assistant runs on its own. Ask in a chat, e.g. "remind me tomorrow at 5 pm".
-          Each one opens a new chat when it runs.</p>
+          Each one answers in the chat it was asked in.</p>
         <ul class="memory-list" id="task-list"></ul>
         <button class="link-btn" id="notify" hidden>Notify me in this browser</button>
       </div>
 
       <div class="settings-panel" data-panel="permissions" role="tabpanel" hidden>
         <h3>Actions</h3>
-        <p class="muted small">Before the assistant does something on your behalf, like sending or deleting:</p>
+        <p class="muted small">Before the assistant does something on your behalf, like sending, deleting,
+          or clicking and typing in its browser:</p>
         <div class="segmented" role="radiogroup">
           <label><input type="radio" name="access" value="ask"> Ask me first</label>
           <label><input type="radio" name="access" value="full"> Full permission</label>
         </div>
-        <p class="muted small" style="margin-top:12px">Tools from custom connectors always ask, and so does anything that could
-          send your data out after the assistant has read a web page or an email.</p>
+        <p class="muted small" style="margin-top:12px"><strong>Full permission</strong> (what a new account starts
+          with): it acts without asking while you chat. <strong>Ask me first</strong>: every such action waits for
+          your Allow, and so does anything that could send your data out once it has read a web page or a file.</p>
+        <p class="muted small">Either way, tools from custom connectors always ask, and scheduled tasks never do
+          any of this on their own: with nobody there to ask, they only read and report.</p>
       </div>
 
       <div class="settings-panel" data-panel="account" role="tabpanel" hidden>
@@ -169,7 +173,8 @@
           <button class="link-btn" id="logout">Log out</button>
           <button class="link-btn danger" id="delete-account">Delete account</button>
         </div>
-        <p class="muted small">Deleting erases your chats, files, memory, schedules, connections and cloud computer.</p>
+        <p class="muted small">Deleting erases your chats, files, memory, schedules, connections and cloud computer.
+          If the cloud computer can't be reached at that moment, you're told, and the server erases it as soon as it can.</p>
         <p class="legal-links small"><a href="/privacy" target="_blank">Privacy</a> · <a href="/terms" target="_blank">Terms</a></p>
       </div>
     </div>

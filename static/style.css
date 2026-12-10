@@ -239,6 +239,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
   background: var(--accent); color: var(--on-accent); font-size: 1.1rem;
 }
 .send:disabled { opacity: 0.3; cursor: default; }
+/* The fast/reasoning switch beside it: plain while off (fast answers), lit while on. */
+.reason-btn {
+  height: 36px; flex-shrink: 0; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px;
+  border: 0; border-radius: 18px; background: none; color: var(--muted); font-size: 0.85rem;
+}
+.reason-btn:hover { background: var(--panel); color: var(--text); }
+.reason-btn[aria-pressed="true"] { background: var(--panel); color: var(--text); font-weight: 500; }
 
 /* ---------- Tool steps and approvals ---------- */
 .steps:empty { display: none; }

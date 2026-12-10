@@ -1,15 +1,19 @@
 // The Settings dialog: approvals, default prompt, scheduled tasks, theme, memories,
 // logging out, deleting the account.
 
-import { api } from "./api.js";
+import { api, problem } from "./api.js";
 import { closeSidebar } from "./chats.js";
+import { toast } from "./plugins.js";
 import { els, state } from "./state.js";
 
-async function openSettings() {
+// The Permissions choice, shown as the server has it.
+function showAccess() {
   const access = state.me.full_access ? "full" : "ask";
   document.querySelector(`input[name="access"][value="${access}"]`).checked = true;
-  const reasoning = state.me.reasoning ? "complex" : "fast";
-  document.querySelector(`input[name="reasoning"][value="${reasoning}"]`).checked = true;
+}
+
+async function openSettings() {
+  showAccess();
   document.querySelector(`input[name="theme"][value="${theme()}"]`).checked = true;
   els.defaultPrompt.value = state.me.default_prompt || "";
   els.promptSaved.hidden = true;
@@ -21,10 +25,15 @@ async function openSettings() {
   els.settings.showModal();
   closeSidebar();
 
-  const [tasks, memories] = await Promise.all([
-    api("/api/tasks").then((r) => r.json()),
-    api("/api/memories").then((r) => r.json()),
-  ]);
+  let tasks, memories;
+  try {
+    [tasks, memories] = await Promise.all([
+      api("/api/tasks").then((r) => r.json()),
+      api("/api/memories").then((r) => r.json()),
+    ]);
+  } catch (err) {
+    return toast(problem(err, "Couldn't load your tasks and memories."));
+  }
   fillList(els.taskList, tasks, "Nothing scheduled.", (t) => `${t.task} · ${t.when}, ${t.repeat}`, "Cancel",
     (t) => api(`/api/tasks/${t.id}`, { method: "DELETE" }));
   fillList(els.memoryList, memories, "Nothing yet. Tell it about yourself and it will remember.",
@@ -57,14 +66,20 @@ function fillList(list, items, emptyText, text, action, remove) {
     button.className = "link-btn";
     button.textContent = action;
     button.onclick = async () => {
-      await remove(item);
-      li.remove();
+      try {
+        await remove(item);
+        li.remove();  // only once the server has really removed it
+      } catch (err) {
+        toast(problem(err, "That didn't work. It's still there."));
+      }
     };
     li.append(span, button);
     list.append(li);
   }
 }
 
+// Saves settings on the server, then here. api() throws if the server didn't
+// save, so state.me never says something the server doesn't.
 export async function saveSettings(changes) {
   await api("/api/settings", { method: "PUT", body: JSON.stringify(changes) });
   Object.assign(state.me, changes);
@@ -76,8 +91,12 @@ async function savePrompt() {
   clearTimeout(promptTimer);
   const text = els.defaultPrompt.value.trim();
   if (text === (state.me.default_prompt || "")) return;
-  await saveSettings({ default_prompt: text });
-  els.promptSaved.hidden = false;
+  try {
+    await saveSettings({ default_prompt: text });
+    els.promptSaved.hidden = false;
+  } catch (err) {
+    toast(problem(err, "The default prompt wasn't saved."));
+  }
 }
 els.defaultPrompt.oninput = () => {
   els.promptSaved.hidden = true;
@@ -102,13 +121,14 @@ els.notify.onclick = async () => {
 
 document.querySelectorAll('input[name="access"]').forEach((radio) => {
   radio.onchange = async () => {
-    await saveSettings({ full_access: radio.value === "full" });
-  };
-});
-
-document.querySelectorAll('input[name="reasoning"]').forEach((radio) => {
-  radio.onchange = async () => {
-    await saveSettings({ reasoning: radio.value === "complex" });
+    try {
+      await saveSettings({ full_access: radio.value === "full" });
+    } catch (err) {
+      // Not saved: put the choice back, so "Ask me first" is never shown while
+      // the server still runs with full permission (or the other way round).
+      showAccess();
+      toast(problem(err, "That wasn't saved. Your permission setting is unchanged."));
+    }
   };
 });
 
@@ -118,8 +138,12 @@ els.closeSettings.onclick = () => els.settings.close();
 els.settings.onclick = (e) => { if (e.target === els.settings) els.settings.close(); };
 
 els.logout.onclick = async () => {
-  await api("/auth/logout", { method: "POST" });
-  location.href = "/login";
+  try {
+    await api("/auth/logout", { method: "POST" });
+    location.href = "/login";
+  } catch (err) {
+    toast(problem(err, "Couldn't log out. You are still signed in."));
+  }
 };
 
 els.deleteAccount.onclick = async () => {
@@ -127,6 +151,14 @@ els.deleteAccount.onclick = async () => {
     "Delete your account? All your chats, files, memories and connected plugins will be erased. This can't be undone."
   );
   if (!sure) return;
-  await api("/api/me", { method: "DELETE" });
-  location.href = "/login";
+  try {
+    const result = await (await api("/api/me", { method: "DELETE" })).json();
+    if (result.computer === "pending") {
+      alert("Your account, chats, files and memories are deleted. Your cloud computer's saved data " +
+        "couldn't be erased just now; the server keeps trying until it is.");
+    }
+    location.href = "/login";
+  } catch (err) {
+    toast(problem(err, "Your account was not deleted. Please try again."));
+  }
 };

@@ -2,7 +2,7 @@
 
 import { api } from "./api.js";
 import { loadChats, openChat } from "./chats.js";
-import { updateSendButton } from "./composer.js";
+import { showReasoning, updateSendButton } from "./composer.js";
 import { els, state } from "./state.js";
 import "./computer.js";
 import { startMini } from "./mini.js";
@@ -17,6 +17,7 @@ els.accountName.textContent = me.name;
 if (me.picture) els.avatar.src = me.picture;
 else els.avatar.hidden = true;
 updateSendButton();
+showReasoning();
 // Reminders run on the user's clock: keep their timezone up to date (it changes when they travel).
 const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 if (timezone && timezone !== me.timezone) {

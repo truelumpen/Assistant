@@ -1,7 +1,8 @@
 // The sidebar: the list of chats, opening, starting and deleting them.
 
-import { api } from "./api.js";
+import { api, problem } from "./api.js";
 import { addMessage, clearMessages } from "./messages.js";
+import { toast } from "./plugins.js";
 import { els, state } from "./state.js";
 
 export function renderChatList() {
@@ -42,8 +43,12 @@ export async function openChat(id) {
   renderChatList();
   closeSidebar();
   clearMessages();
-  const messages = await (await api(`/api/chats/${id}/messages`)).json();
-  messages.forEach((m) => addMessage(m.role, m.content, m.steps, m.attachments));
+  try {
+    const messages = await (await api(`/api/chats/${id}/messages`)).json();
+    messages.forEach((m) => addMessage(m.role, m.content, m.steps, m.attachments));
+  } catch (err) {
+    toast(problem(err, "Couldn't open that chat."));
+  }
 }
 
 export function newChat() {
@@ -57,7 +62,11 @@ export function newChat() {
 
 async function deleteChat(id) {
   if (state.replying || !confirm("Delete this chat?")) return;
-  await api(`/api/chats/${id}`, { method: "DELETE" });
+  try {
+    await api(`/api/chats/${id}`, { method: "DELETE" });
+  } catch (err) {
+    return toast(problem(err, "The chat wasn't deleted."));  // and it stays in the list
+  }
   state.chats = state.chats.filter((c) => c.id !== id);
   if (state.currentId === id) newChat();
   else renderChatList();
@@ -111,7 +120,12 @@ async function runSearch() {
   const q = els.search.value.trim();
   if (!q) return renderChatList();
   const seq = ++searchSeq;
-  const results = await (await api(`/api/search?q=${encodeURIComponent(q)}`)).json();
+  let results;
+  try {
+    results = await (await api(`/api/search?q=${encodeURIComponent(q)}`)).json();
+  } catch {
+    return;  // the list stays as it was; the next keystroke searches again
+  }
   if (seq !== searchSeq || els.search.value.trim() !== q) return; // a newer search is on its way
   if (!results.length) {
     const none = document.createElement("p");

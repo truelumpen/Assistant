@@ -1,6 +1,6 @@
 // The cloud computer view: its live screen beside the chat, and taking over.
 
-import { api, errorMessage } from "./api.js";
+import { api, problem } from "./api.js";
 import { closeSidebar } from "./chats.js";
 import { hooks } from "./composer.js";
 import { toast } from "./plugins.js";
@@ -74,12 +74,11 @@ async function setTakeOver(on) {
   if (on === taking()) return;
   els.takeOver.disabled = true;
   try {
-    const resp = await api("/api/computer/takeover", { method: "POST", body: JSON.stringify({ on }) });
-    if (!resp.ok) throw new Error(await errorMessage(resp, "The computer isn't available right now."));
+    await api("/api/computer/takeover", { method: "POST", body: JSON.stringify({ on }) });
     showTakeOver(on);
   } catch (err) {
     // Not taken over (or not handed back): the button keeps saying what is true.
-    toast(on ? `Couldn't take over. ${err.message}` : `Couldn't hand back. ${err.message}`);
+    toast(problem(err, on ? "Couldn't take over the browser." : "Couldn't hand the browser back."));
   } finally {
     els.takeOver.disabled = false;
   }
@@ -89,13 +88,13 @@ async function setTakeOver(on) {
 // (five minutes without input): show that, instead of a button that still says "Hand back".
 async function send(input) {
   try {
-    const resp = await api("/api/computer/input", { method: "POST", body: JSON.stringify(input) });
-    if (resp.status === 409) {
+    await api("/api/computer/input", { method: "POST", body: JSON.stringify(input) });
+  } catch (err) {
+    if (err.status === 409) {
       showTakeOver(false);
       toast("Your take-over ended. Press Take over to continue.");
     }
-  } catch {
-    // A lost click during a network blip: the live view shows that nothing happened.
+    // Otherwise a click lost to a network blip: the live view shows that nothing happened.
   }
 }
 
@@ -144,11 +143,11 @@ els.resetComputer.onclick = async () => {
   els.screenImage.hidden = true;
   els.screenHint.hidden = false;
   try {
-    const resp = await api("/api/computer", { method: "DELETE" });
-    toast(resp.ok ? "The computer was reset" : "The computer couldn't be reset. Nothing was deleted.");
-    if (resp.ok) showTakeOver(false);
-  } catch {
-    toast("The computer couldn't be reset. Nothing was deleted.");
+    await api("/api/computer", { method: "DELETE" });
+    toast("The computer was reset");
+    showTakeOver(false);
+  } catch (err) {
+    toast(problem(err, "The computer couldn't be reset. Nothing was deleted."));
   } finally {
     connect();
   }

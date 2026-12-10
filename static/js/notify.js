@@ -13,10 +13,16 @@ let cursor = null; // the newest message id already accounted for
 async function check() {
   if (state.replying) return;
   const query = cursor === null ? "" : `?after=${cursor}`;
-  const { cursor: next, replies } = await (await api(`/api/scheduled-replies${query}`)).json();
-  cursor = next;
-  if (!replies.length) return;
-  state.chats = await (await api("/api/chats")).json();
+  let replies;
+  try {
+    const found = await (await api(`/api/scheduled-replies${query}`)).json();
+    replies = found.replies;
+    if (!replies.length) return void (cursor = found.cursor);
+    state.chats = await (await api("/api/chats")).json();
+    cursor = found.cursor;  // moved on only once both worked, so a reply is announced next time, not lost
+  } catch {
+    return;  // the server is away (asleep at night, or the network): the next check asks again
+  }
   renderChatList();
   for (const reply of replies) {
     if (reply.chat_id === state.currentId) openChat(reply.chat_id); // show it where it landed
